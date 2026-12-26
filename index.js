@@ -88,11 +88,7 @@ async function main() {
     const handle = createHandler(config, createAssistant(openai, config.prompt), memory);
     bot.on(Events.MessageDelete, handle.remove);
     bot.on(Events.MessageBulkDelete, messages => messages.forEach(handle.remove));
-    bot.on(Events.MessageUpdate, (before, after) => {
-      if (after.author?.id !== bot.user.id && after.editedTimestamp && before.content !== after.content) {
-        handle.remove(after);
-      }
-    });
+    bot.on(Events.MessageUpdate, handle.edited);
     bot.on(Events.MessageCreate, message => {
       handle(message).catch(error => reportError('Discord reply failed', error));
     });

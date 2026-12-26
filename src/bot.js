@@ -4,6 +4,9 @@ const { PermissionFlagsBits } = require('discord.js');
 const { THINKING, HELP, isRequest, readRequest, conversation, readChannelContext } = require('./conversation');
 const { FAILURE, limitNotice, reportError } = require('./errors');
 const { createMemoryControls } = require('./memory-controls');
+const { withProgress } = require('./progress');
+
+const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?:generating|working on (?:this|it)))[.!]?$/i;
 
 function splitReply(text) {
   const parts = [];
@@ -54,10 +57,23 @@ function createHandler(config, generate, memory) {
       local.sent?.(reply.id);
       return;
     }
+    if (CANCEL_REQUEST.test(request.text)) {
+      const job = active.get(author.id);
+      if (job?.channelId === message.channelId && !job.delivering) {
+        job.cancel();
+        return;
+      }
+      return message.reply({ content: 'I don’t have a pending request from you here, nya~' });
+    }
     if (active.has(author.id)) return;
     if (!request.text && !request.imageUrl) return message.reply({ content: HELP });
 
-    const current = { questionId: message.id, channelId: message.channelId };
+    const controller = new AbortController();
+    const { signal } = controller;
+    const current = {
+      questionId: message.id, channelId: message.channelId, signal,
+      cancel: () => controller.abort(),
+    };
     active.set(author.id, current);
     let pending;
     try {
@@ -68,17 +84,15 @@ function createHandler(config, generate, memory) {
       const args = { userId: author.id, input: conversation(history, message, request) };
       if (canRead() && config.channelContext) {
         args.readChannel = async () => {
-          if (current.cancelled || !canRead()) throw new Error('Channel context unavailable');
+          if (signal.aborted || !canRead()) throw new Error('Channel context unavailable');
           const context = await readChannelContext(message, config);
-          if (current.cancelled || !canRead()) throw new Error('Channel context unavailable');
+          if (signal.aborted || !canRead()) throw new Error('Channel context unavailable');
           return context;
         };
       }
-      const result = current.cancelled ? null : await generate(args);
-      if (current.cancelled) {
-        if (!current.deleted) await pending.edit({ content: 'Request cancelled.' });
-        return;
-      }
+      const result = await withProgress(pending, current, generate, args);
+      signal.throwIfAborted();
+      current.delivering = true;
       if (result.memoryRequest) {
         const reply = controls.request(message, request.text, canRead, result.memoryRequest);
         await pending.edit({ content: reply.text });
@@ -88,19 +102,19 @@ function createHandler(config, generate, memory) {
       const rest = await deliver(pending, result);
       pending = null;
       for (const part of rest) {
-        if (part.trim() && !current.cancelled) await message.reply({ content: part });
+        if (part.trim() && !signal.aborted) await message.reply({ content: part });
       }
       console.log(new Date().toISOString(), result.images ? 'Image sent.' : 'Chat reply sent.');
-      if (!result.usedChannel && !current.cancelled) {
+      if (!result.usedChannel && !signal.aborted) {
         const question = request.imageUrl ? request.text + ' [image attached]' : request.text;
         const answer = result.images ? '[Image generated] ' + (result.text || '') : result.text;
         memory.save(message, current.answerId, question, answer)
           .catch(error => reportError('Could not save exchange', error));
       }
     } catch (error) {
-      if (!current.cancelled) reportError('Request failed', error);
+      if (!signal.aborted) reportError('Request failed', error);
       if (pending && !current.deleted) {
-        await pending.edit({ content: current.cancelled ? 'Request cancelled.' : limitNotice(error) ?? FAILURE });
+        await pending.edit({ content: signal.aborted ? 'Request cancelled.' : limitNotice(error) ?? FAILURE });
       }
     } finally {
       active.delete(author.id);
@@ -111,14 +125,23 @@ function createHandler(config, generate, memory) {
     if (!config.channels.has(message.channelId)) return;
     controls.remove(message);
     for (const current of active.values()) {
-      if (current.questionId === message.id) current.cancelled = true;
+      if (current.questionId === message.id) current.cancel();
       if (current.answerId === message.id) {
-        current.cancelled = true;
         current.deleted = true;
+        current.cancel();
       }
     }
     try { memory.remove(message); }
     catch (error) { reportError('Memory deletion failed', error); }
+  };
+  handle.edited = (before, after) => {
+    if (!after.editedTimestamp || before.content === after.content) return;
+    if ((after.author?.id ?? before.author?.id) === after.client.user.id) return;
+    // A partial gateway update for our own status may have no author.
+    for (const current of active.values()) {
+      if (current.answerId === after.id) return;
+    }
+    handle.remove(after);
   };
   return handle;
 }

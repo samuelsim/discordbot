@@ -327,6 +327,168 @@ test('ignores simultaneous requests by one user and unlocks after success', asyn
   assert.equal(generate.mock.callCount(), 2);
 });
 
+async function slowRequest(t, edit) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
+  const advance = async (ms = 8000) => {
+    t.mock.timers.tick(ms);
+    // Let async edits settle before advancing the next simulated interval.
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const started = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  const msg = message();
+  if (edit) {
+    const reply = msg.reply.bind(msg);
+    msg.reply = async payload => ({ ...await reply(payload), edit });
+  }
+  const generate = t.mock.fn(args => { started.resolve(args); return result.promise; });
+  const handle = handler(generate, { ...config, channels: new Set([channelId, 'other']) });
+  const done = handle(msg);
+  const { onProgress, signal } = await started.promise;
+  return { msg, handle, generate, result, done, advance, onProgress, signal };
+}
+
+test('progress coalesces stage updates into one timed edit per interval and stops after delivery', async t => {
+  const { msg, result, done, advance, onProgress } = await slowRequest(t);
+  onProgress('thinking');
+  onProgress('searching');
+  onProgress('searching');
+  await advance(7999);
+  assert.equal(msg.edits.length, 0);
+  await advance(1);
+  assert.equal(msg.edits.length, 1);
+  assert.match(msg.edits[0].content, /\b8s\b/);
+  onProgress('reading');
+  await advance();
+  assert.equal(msg.edits.length, 2);
+  assert.match(msg.edits[1].content, /\b16s\b/);
+  assert.notEqual(msg.edits[0].content.replace('8s', ''), msg.edits[1].content.replace('16s', ''));
+  onProgress('drawing');
+  for (let i = 0; i < 6; i++) await advance();
+  assert.equal(msg.edits.length, 8);
+  assert.match(msg.edits.at(-1).content, /\b1m 04s\b/);
+  result.resolve({ text: 'Final answer' });
+  await done;
+  onProgress('writing');
+  await advance(24000);
+  assert.equal(msg.replies.length, 1);
+  assert.equal(msg.edits.length, 9);
+  assert.equal(msg.edits.at(-1).content, 'Final answer');
+});
+
+test('the final edit waits for a delayed progress edit to finish', async t => {
+  const gate = Promise.withResolvers();
+  const edits = [];
+  const { done, advance, result } = await slowRequest(t, async payload => {
+    edits.push(payload.content);
+    if (edits.length === 1) await gate.promise;
+  });
+  await advance();
+  assert.equal(edits.length, 1);
+  result.resolve({ text: 'Complete' });
+  await advance(16000);
+  assert.equal(edits.length, 1);
+  gate.resolve();
+  await done;
+  assert.equal(edits.length, 2);
+  assert.equal(edits[1], 'Complete');
+});
+
+test('partial status edits cannot cancel the bot, but editing the user question can', async t => {
+  const { msg, handle, result, signal, done, advance, onProgress } = await slowRequest(t);
+  onProgress('searching');
+  onProgress('thinking');
+  onProgress('an unexpected private string');
+  await advance();
+  const status = msg.edits[0].content;
+  assert.match(status, /thinking/i);
+  assert.match(status, /web search/i);
+  assert.doesNotMatch(status, /private string/);
+  const partial = { id: msg.id + '-answer', client: msg.client, channelId: msg.channelId };
+  handle.edited(partial, { ...partial, content: status, editedTimestamp: Date.now() });
+  assert.equal(signal.aborted, false);
+  handle.edited(msg, { ...msg, content: 'Updated', editedTimestamp: Date.now() });
+  assert.equal(signal.aborted, true);
+  result.reject(signal.reason);
+  await done;
+  assert.equal(msg.edits.at(-1).content, 'Request cancelled.');
+});
+
+test('a rejected progress update does not prevent the final reply', async t => {
+  t.mock.method(console, 'error', () => {});
+  const edits = [];
+  const { done, advance, result } = await slowRequest(t, async payload => {
+    edits.push(payload.content);
+    if (edits.length === 1) throw new Error('Temporary edit failure');
+  });
+  await advance();
+  result.resolve({ text: 'Recovered' });
+  await done;
+  assert.equal(edits.length, 2);
+  assert.equal(edits[1], 'Recovered');
+});
+
+test('progress stops after an API error and never overwrites the error notice', async t => {
+  t.mock.method(console, 'error', () => {});
+  const { msg, result, done, advance } = await slowRequest(t);
+  await advance();
+  result.reject(new Error('API unavailable'));
+  await done;
+  await advance(24000);
+  assert.equal(msg.edits.length, 2);
+  assert.equal(msg.edits[1].content, FAILURE);
+});
+
+test('deleting a question aborts work and stops progress before the generator settles', async t => {
+  const { msg, handle, signal, result, done, advance } = await slowRequest(t);
+  await advance();
+  handle.remove(msg);
+  assert.equal(signal.aborted, true);
+  await advance(16000);
+  assert.equal(msg.edits.length, 1);
+  result.resolve({ text: 'Obsolete' });
+  await done;
+  await advance(16000);
+  assert.equal(msg.edits.length, 2);
+  assert.match(msg.edits[1].content, /cancel/i);
+  assert.deepEqual(memory.own(msg), []);
+});
+
+test('the one-minute cancellation hint works only for this speaker in the original channel', async t => {
+  await memory.save(message({ id: 'old' }), 'prior', 'My earlier exchange', 'Yes');
+  const { msg, handle, generate, result, signal, done, advance } = await slowRequest(t);
+  for (let i = 0; i < 8; i++) await advance();
+  assert.doesNotMatch(msg.edits.at(-2).content, /cancel this request/i);
+  assert.match(msg.edits.at(-1).content, /cancel this request/i);
+  const content = '<@99> cancel this request';
+  await handle(message({ id: '11', content, author: { id: '2', username: 'Alex' } }));
+  await handle(message({ id: '12', content, channelId: 'other' }));
+  assert.equal(signal.aborted, false);
+  await handle(message({ id: '13', content }));
+  assert.equal(signal.aborted, true);
+  result.reject(signal.reason);
+  await done;
+  await advance(24000);
+  assert.equal(generate.mock.callCount(), 1);
+  assert.equal(msg.edits.length, 9);
+  assert.match(msg.edits.at(-1).content, /cancel/i);
+  assert.deepEqual(memory.own(msg).map(row => row.questionId), ['old']);
+});
+
+test('Discord unknown message aborts generation and prevents later edits to the missing reply', async t => {
+  const edit = t.mock.fn(async () => { throw Object.assign(new Error('Unknown Message'), { code: 10008 }); });
+  const { msg, generate, result, signal, done, advance } = await slowRequest(t, edit);
+  await advance();
+  assert.equal(signal.aborted, true);
+  result.resolve({ text: 'Too late' });
+  await done;
+  await advance(16000);
+  assert.equal(edit.mock.callCount(), 1);
+  assert.equal(generate.mock.callCount(), 1);
+  assert.equal(msg.replies.length, 1);
+  assert.deepEqual(memory.own(msg), []);
+});
+
 test('splits without dropping characters or splitting a surrogate pair and sends parts in order', async () => {
   const text = 'x'.repeat(1999) + '😺' + 'y'.repeat(2000) + '\nend';
   const parts = splitReply(text);

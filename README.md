@@ -41,6 +41,14 @@ You can also run `npm test`, `npm run check` or `npm start` from a terminal. The
 
 Kirara replies only to mentions from people in configured server channels. She handles one request at a time per user.
 
+### Progress on longer requests
+
+After eight seconds Kirara starts updating her original reply about every eight seconds. It shows elapsed time and the current activity, such as **Searching the web…** or **Creating your image…**. Brief web searches and channel lookups can appear below the current activity. The final answer replaces the status.
+
+Say `@Kirara cancel this request` or `@Kirara stop generating` in the same channel to stop your own pending request. After a minute the status includes a reminder. Cancelling closes the response stream and leaves earlier memory intact. Work already performed can still incur API charges.
+
+Kirara uses [OpenAI streaming events](https://developers.openai.com/api/docs/guides/streaming-responses) for the activity labels. She keeps drafts, search queries and intermediate reasoning out of Discord. Progress updates require no separate model calls.
+
 ## Channel memory
 
 Each configured channel or thread has its own shared memory. Kirara handles these requests locally, even when the API spending limit is reached. She may use OpenAI to interpret other wording.

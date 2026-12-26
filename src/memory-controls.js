@@ -43,7 +43,7 @@ function createMemoryControls(memory, active) {
     if (!count) return 'Those exchanges are no longer in my memory here, nya~';
     for (const current of active.values()) {
       if (current.channelId === msg.channelId && current.historyIds?.some(id => ids.has(id))) {
-        current.cancelled = true;
+        current.cancel();
       }
     }
     return 'I’ve forgotten ' + count + ' of your saved exchanges here, nya~ The original Discord messages are unchanged.';
@@ -86,7 +86,7 @@ function createMemoryControls(memory, active) {
     const direct = !suggested && !/[?？]|\b(?:could|would|can|will) you\b/i.test(msg.content);
     if (direct && current?.channelId === msg.channelId && (action === 'last' ||
         (action === 'reference' && [current.questionId, current.answerId].includes(target)))) {
-      current.cancelled = true;
+      current.cancel();
       return 'I cancelled that request and won’t save it, nya~';
     }
     const options = { last: { limit: 1 }, reference: { targetId: target }, topic: { query: intent.topic } };
