@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { Collection } = require('discord.js');
 const { parseConfig } = require('../src/config');
 const { createHandler, splitReply } = require('../src/bot');
-const { HELP, MEMORY, FORGOTTEN } = require('../src/conversation');
+const { HELP } = require('../src/conversation');
 const { FAILURE } = require('../src/errors');
 const { ChannelMemory, RETENTION } = require('../src/memory');
 
@@ -126,7 +126,7 @@ test('temporary channel context excludes unrelated rooms, old chat, webhooks and
   msg.history.set('6', message({ ...plain, webhookId: 'secret' }));
   msg.history.set('5', message({ ...plain, id: '5', content: 'a temporary remark' }));
   msg.history.set('4', message({ ...plain, createdTimestamp: Date.now() - RETENTION - 1 }));
-  msg.history.set('3', message({ content: '<@99> $forget$' }));
+  msg.history.set('3', message({ content: '<@99> forget what I just said' }));
   await handler(async ({ readChannel }) => {
     assert.deepEqual(await readChannel(), [{ author: 'Alex', text: 'a temporary remark', repliedTo: true }]);
     return { text: 'They discussed a temporary remark.', usedChannel: true };
@@ -147,19 +147,122 @@ test('cannot fetch ordinary chat after the person cancels the request', async ()
   assert.equal(msg.edits[0].content, 'Request cancelled.');
 });
 
-test('memory explanations and forgetting work locally, even when the API cannot reply', async () => {
+async function ask(handle, id, text, overrides = {}) {
+  const msg = message({ id, content: '<@99> ' + text, ...overrides });
+  await handle(msg);
+  return msg.replies[0].content;
+}
+
+test('memory policy and personal recall are local, scoped and require history permission for excerpts', async () => {
   const generate = test.mock.fn();
   const handle = handler(generate);
-  const info = message({ content: '<@99> $memory$' });
-  await memory.save(info, '5', 'Question', 'Response');
-  await handle(info);
-  assert.equal(info.replies[0].content, MEMORY);
-  assert.match(MEMORY, /30 days/);
-  const forget = message({ content: '<@99> $forget$' });
-  await handle(forget);
-  assert.equal(forget.replies[0].content, FORGOTTEN);
-  assert.deepEqual(memory.recall(info, ''), []);
+  await memory.save(message({ id: 'tea' }), 'tea-answer', 'I enjoy oolong', 'private answer');
+  await memory.save(message({ id: 'other', author: { id: '2', username: 'Alex' } }), 'b', 'Coffee', 'Yes');
+  assert.match(await ask(handle, '1', 'How long do you remember our conversations?'), /30 days/i);
+  const recall = await ask(handle, '2', 'What do you remember about me?');
+  assert.match(recall, /oolong/);
+  assert.doesNotMatch(recall, /coffee|private answer/i);
+  const denied = await ask(handle, '3', 'Show me my memories', {
+    member: { permissionsIn: () => ({ has: () => false }) },
+  });
+  assert.match(denied, /Read Message History/);
+  assert.doesNotMatch(denied, /oolong/);
+  assert.equal(memory.own(message()).length, 1);
   assert.equal(generate.mock.callCount(), 0);
+});
+
+test('topic confirmation deletes only the initial selection for this speaker in this room', async () => {
+  const generate = test.mock.fn();
+  const handle = handler(generate, { ...config, channels: new Set([channelId, 'other']) });
+  const author = { id: '2', username: 'Alex' };
+  const other = message({ id: 'other-person', author });
+  const elsewhere = message({ id: 'other-room', channelId: 'other' });
+  await memory.save(message({ id: 'tea' }), 'tea-answer', 'Oolong tea', 'Yes');
+  await memory.save(message({ id: 'coffee' }), 'coffee-answer', 'Coffee', 'Yes');
+  await memory.save(other, 'a', 'Tea', 'Yes');
+  await memory.save(elsewhere, 'b', 'Tea', 'Yes');
+  assert.match(await ask(handle, '1', 'Please forget what I said about tea'), /1 saved exchange/);
+  await ask(handle, '2', 'Yes, forget it', { author });
+  await ask(handle, '3', 'Yes, forget it', { channelId: 'other' });
+  await ask(handle, '4', 'Yes');
+  assert.equal(memory.own(message()).length, 2);
+  await memory.save(message({ id: 'new' }), 'new-answer', 'More tea', 'Yes');
+  assert.match(await ask(handle, '5', 'Yes', { reference: { messageId: '1-answer' } }), /forgotten 1/);
+  assert.deepEqual(memory.own(message()).map(row => row.questionId), ['new', 'coffee']);
+  assert.equal(memory.own(other).length, 1);
+  assert.equal(memory.own(elsewhere).length, 1);
+  assert.equal(generate.mock.callCount(), 0);
+});
+
+test('forget this targets only your own referenced Discord exchange', async () => {
+  const handle = handler(test.mock.fn());
+  await memory.save(message({ id: 'first' }), 'first-answer', 'Tea', 'Yes');
+  await memory.save(message({ id: 'last' }), 'last-answer', 'Coffee', 'Yes');
+  const reference = { messageId: 'first-answer' };
+  await ask(handle, '1', 'Forget this', { reference, author: { id: '2', username: 'Alex' } });
+  assert.equal(memory.own(message()).length, 2);
+  assert.match(await ask(handle, '2', 'Forget this', { reference }), /forgotten 1/);
+  assert.deepEqual(memory.own(message()).map(row => row.questionId), ['last']);
+});
+
+test('cancelling a proposal and negated requests never erase prior exchanges', async () => {
+  const handle = handler(async () => ({ text: 'OK.' }));
+  await memory.save(message({ id: 'first' }), 'answer', 'Jasmine tea', 'Yes');
+  assert.match(await ask(handle, '1', 'Forget everything about me'), /all 1 saved exchange/);
+  assert.match(await ask(handle, '2', 'No, keep it'), /keep/i);
+  await ask(handle, '3', 'Yes, forget it');
+  await ask(handle, '4', 'Don’t forget what I just said');
+  assert.equal(memory.own(message(), { targetId: 'first' }).length, 1);
+});
+
+test('model-suggested forgetting needs explicit confirmation before the proposal expires', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const handle = handler(async () => ({ memoryRequest: { action: 'last' } }));
+  await memory.save(message({ id: 'first' }), 'answer', 'Breakfast', 'Yes');
+  const suggestion = message({ id: '1', content: '<@99> I would rather you let that one go' });
+  await handle(suggestion);
+  assert.match(suggestion.edits[0].content, /Should I forget/);
+  assert.equal(memory.own(message()).length, 1);
+  now += 120_001;
+  await ask(handle, '2', 'Yes, forget it');
+  assert.equal(memory.own(message()).length, 1);
+  await ask(handle, '3', 'Forget everything about me');
+  await ask(handle, '4', 'Yes, forget it');
+  assert.deepEqual(memory.own(message()), []);
+});
+
+test('asking whether forgetting is possible requires confirmation even for the latest exchange', async () => {
+  const handle = handler(test.mock.fn());
+  await memory.save(message({ id: 'first' }), 'answer', 'Breakfast', 'Yes');
+  assert.match(await ask(handle, '1', 'Will you forget my last message?'), /Should I forget/);
+  assert.equal(memory.own(message()).length, 1);
+  await ask(handle, '2', 'No, keep it');
+  assert.equal(memory.own(message()).length, 1);
+  await ask(handle, '3', 'Please forget my last message');
+  assert.equal(memory.own(message()).length, 0);
+});
+
+test('a late Discord reply cannot revive a withdrawn deletion request', async () => {
+  const handle = handler(test.mock.fn());
+  await memory.save(message({ id: 'first' }), 'answer', 'Breakfast', 'Yes');
+  const wait = Promise.withResolvers();
+  const source = message({ id: '1', content: '<@99> Forget everything about me', reply: () => wait.promise });
+  const sending = handle(source);
+  handle.remove(source);
+  wait.resolve({ id: '2' });
+  await sending;
+  await ask(handle, '3', 'Yes, forget it');
+  assert.equal(memory.own(message()).length, 1);
+});
+
+test('a model suggestion alone cannot publish saved excerpts', async () => {
+  const handle = handler(async () => ({ memoryRequest: { action: 'recall' } }));
+  await memory.save(message({ id: 'first' }), 'answer', 'Breakfast', 'Yes');
+  const msg = message({ content: '<@99> What is memory?' });
+  await handle(msg);
+  assert.doesNotMatch(msg.edits[0].content, /Breakfast/);
+  assert.equal(memory.own(message()).length, 1);
 });
 
 test('natural text and image replies support a caption, without saving any binary data', async () => {
@@ -204,7 +307,7 @@ test('forgetting or deleting a question in flight prevents the reply and memory 
     const pending = handle(msg);
     await started.promise;
     if (action === 'delete') handle.remove(msg);
-    else await handle(message({ id: '11', content: '<@99> $forget$' }));
+    else await handle(message({ id: '11', content: '<@99> forget what I just said' }));
     wait.resolve({ text: 'obsolete' });
     await pending;
     assert.equal(msg.edits[0].content, 'Request cancelled.');

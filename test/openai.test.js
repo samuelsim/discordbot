@@ -157,6 +157,46 @@ test('only reads channel context on demand, replays reasoning, and keeps web too
   assert.equal(calls[1].store, false);
 });
 
+test('review_memory has a strict schema and routes a topic to local review', async () => {
+  const { client } = fakeAPI(['gpt-6.3-astra']);
+  client.responses.create = async ({ tools }) => {
+    const tool = tools.find(item => item.name === 'review_memory');
+    assert.equal(tool.strict, true);
+    assert.equal(tool.parameters.additionalProperties, false);
+    assert.deepEqual(tool.parameters.required, ['action', 'topic']);
+    assert.ok(!tool.parameters.properties.action.enum.includes('confirm'));
+    return { status: 'completed', output: [
+      { type: 'function_call', name: tool.name, arguments: '{"action":"topic","topic":" 京都 "}' },
+    ] };
+  };
+  const result = await createAssistant(client, '')({ userId: '1', input: '京都の話を忘れて' });
+  assert.deepEqual(result, { memoryRequest: { action: 'topic', topic: '京都' } });
+});
+
+test('malformed memory calls and model-generated confirmations only ask for clarification', async () => {
+  const { client } = fakeAPI(['gpt-6.3-astra']);
+  const generate = createAssistant(client, '');
+  for (const args of ['{', '{"action":"all"}', '{"action":"topic","topic":1}', '{"action":"confirm","topic":""}']) {
+    client.responses.create = async () => ({ status: 'completed', output: [
+      { type: 'function_call', name: 'review_memory', arguments: args },
+    ] });
+    assert.deepEqual(await generate({ userId: '1', input: [] }), { memoryRequest: { action: 'clarify' } });
+  }
+});
+
+test('mixed memory and channel calls never fetch channel chat or send a follow-up', async () => {
+  const { client } = fakeAPI(['gpt-6.3-astra']);
+  const readChannel = test.mock.fn();
+  client.responses.create = test.mock.fn(async () => ({ status: 'completed', output: [
+    { type: 'function_call', name: 'read_channel_context', arguments: '{}' },
+    { type: 'function_call', name: 'review_memory', arguments: '{"action":"all","topic":""}' },
+  ] }));
+  const result = await createAssistant(client, '')({ userId: '1', input: [], readChannel });
+  assert.deepEqual(result, { memoryRequest: { action: 'clarify' } });
+  assert.equal(readChannel.mock.callCount(), 0);
+  assert.equal(client.responses.create.mock.callCount(), 1);
+});
+
 test('summaries request structured output at maximum effort without any tools', async () => {
   const { client } = fakeAPI(['gpt-6.3-astra']);
   client.responses.create = async opts => {

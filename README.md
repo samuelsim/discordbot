@@ -43,7 +43,13 @@ Kirara replies only to mentions from people in configured server channels. She h
 
 ## Channel memory
 
-Each configured channel or thread has its own shared memory. Mention Kirara with `$memory$` for the retention policy or `$forget$` to erase your saved exchanges and notes in that channel. Both commands work without an OpenAI request, including during a spending limit. They leave Discord messages and other people's records in place.
+Each configured channel or thread has its own shared memory. Kirara handles these requests locally, even when the API spending limit is reached. She may use OpenAI to interpret other wording.
+
+- Ask `@Kirara How long do you remember our conversations?` for the retention policy or `@Kirara What do you remember about me?` to see up to five of your saved questions or notes in the channel.
+- Reply to your question or Kirara’s answer with `@Kirara forget this` to erase that exchange immediately. Use `@Kirara forget my last message` to erase your latest exchange or cancel your current request.
+- Say `@Kirara forget what I told you about hiking` or `@Kirara forget everything about me`. Kirara asks for confirmation before deleting matching exchanges. Within two minutes, say `@Kirara yes, forget it` to confirm or `@Kirara no, keep it` to cancel.
+
+Forgetting removes your selected exchanges and notes from Kirara’s memory in this channel. Original Discord messages and other people’s records stay in place.
 
 Kirara keeps **up to 30 days** of successful exchanges on this PC. Memory starts when this version goes online. It uses the speaker's Discord account and message references to distinguish people and link replies. Requests from members without Read Message History omit prior context. Replies remain visible in the channel.
 

@@ -23,6 +23,10 @@ function openMemory(t, summarize, now = () => start) {
   return memory;
 }
 
+function forgetAll(memory, msg) {
+  return memory.forgetSelected(msg, memory.own(msg).map(row => row.questionId));
+}
+
 async function fill(memory, count = firstBatch) {
   for (let i = 1; i <= count; i++) {
     await memory.save(message('q' + i), 'a' + i, 'Question ' + i, 'Answer ' + i);
@@ -103,7 +107,7 @@ test('forgetting removes only the requesting account’s turns in the current ch
   await memory.save(message('away', alex, 'games'), 'away-answer', 'Different channel', 'Yes');
   const ask = message('next');
   assert.equal(memory.recall(ask, 'jasmine').length, firstBatch + 1);
-  memory.forget(ask);
+  forgetAll(memory, ask);
   assert.equal(indexed(), 0);
   assert.deepEqual(memory.recall(ask, 'jasmine').map(row => row.userId), [sam.id]);
   assert.equal(memory.recall(message('next', alex, 'games'), '')[0].questionId, 'away');
@@ -116,7 +120,7 @@ test('deletions during compaction stay deleted, including when recalled by reply
   await memory.save(message('secret', sam), 'a-secret', 'Temporary question', 'Temporary reply');
   await fill(memory, firstBatch - 2);
   const saving = memory.save(message('last'), 'a-last', 'Last question', 'Last answer');
-  memory.forget(message('next', sam));
+  forgetAll(memory, message('next', sam));
   memory.remove(message('a1'));
   assert.equal(memory.forgetSelected(message('next'), ['q3']), 1);
   pending.resolve(Array(BATCH).fill('Peppermint'));
@@ -166,8 +170,8 @@ test('selective forgetting checks ownership and channel, invalidates both indexe
   assert.equal(memory.forgetSelected(ask, ['q1', 'q9']), 0);
   assert.deepEqual(memory.recall(ask, 'marzipan').filter(row => ['q1', 'q9'].includes(row.questionId)), []);
   assert.equal(memory.db.prepare("SELECT count(*) AS n FROM search WHERE search MATCH 'marzipan'").get().n, 0);
-  assert.equal(memory.forget(ask), RECENT - 1);
-  assert.equal(memory.forget(ask), 0);
+  assert.equal(forgetAll(memory, ask), RECENT - 1);
+  assert.equal(forgetAll(memory, ask), 0);
   assert.equal(memory.own(message('next', sam)).length, 1);
   assert.equal(memory.own(message('next', alex, 'games')).length, 1);
   now += month;

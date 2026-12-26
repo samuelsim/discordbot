@@ -9,9 +9,7 @@ const THINKING = [
   'Kirara puts on her thinking cap...',
   'Kirara is performing mental gymnastics...',
 ];
-const HELP = 'Mention me with a question, attach a picture, or ask me to draw something. I remember up to 30 days. Ask me $memory$ for details, nya~';
-const MEMORY = 'I remember our conversations in this channel for up to 30 days, nya~ Older exchanges become short notes. Other people here can ask about them. I can read recent ordinary chat when needed and send it to OpenAI for that answer, without saving it in my memory. Mention me with $forget$ to erase your exchanges here. This leaves the original Discord messages in place.';
-const FORGOTTEN = 'I’ve forgotten your saved exchanges in this channel. The messages on Discord are still there, nya~';
+const HELP = 'Mention me with a question, attach a picture, or ask me to draw something. I remember up to 30 days. You can ask “What do you remember about me?” or tell me what to forget, nya~';
 
 function isRequest(message, botId, config) {
   return Boolean(message.guildId && !message.author.bot && !message.webhookId &&
@@ -91,4 +89,4 @@ async function readChannelContext(message, config) {
   return result;
 }
 
-module.exports = { THINKING, HELP, MEMORY, FORGOTTEN, isRequest, readRequest, conversation, readChannelContext };
+module.exports = { THINKING, HELP, isRequest, readRequest, conversation, readChannelContext };

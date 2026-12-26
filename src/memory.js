@@ -211,14 +211,6 @@ class ChannelMemory {
     return result.changes;
   }
 
-  forget(message) {
-    this.purge();
-    const room = roomOf(message);
-    const result = this.db.prepare('DELETE FROM turns WHERE room = ? AND userId = ?').run(room, message.author.id);
-    if (result.changes) this.recent.delete(room);
-    return result.changes;
-  }
-
   remove(message) {
     const room = roomOf(message);
     const result = this.db.prepare('DELETE FROM turns WHERE room = ? AND (questionId = ? OR answerId = ?)')

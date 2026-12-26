@@ -1,8 +1,9 @@
 'use strict';
 
 const { PermissionFlagsBits } = require('discord.js');
-const { THINKING, HELP, MEMORY, FORGOTTEN, isRequest, readRequest, conversation, readChannelContext } = require('./conversation');
+const { THINKING, HELP, isRequest, readRequest, conversation, readChannelContext } = require('./conversation');
 const { FAILURE, limitNotice, reportError } = require('./errors');
+const { createMemoryControls } = require('./memory-controls');
 
 function splitReply(text) {
   const parts = [];
@@ -39,24 +40,19 @@ async function deliver(pending, { text = '', images = [] }) {
 
 function createHandler(config, generate, memory) {
   const active = new Map();
+  const controls = createMemoryControls(memory, active);
 
   async function handle(message) {
     const botId = message.client.user.id;
     const { author } = message;
     if (!isRequest(message, botId, config)) return;
     const request = readRequest(message, botId);
-    const command = request.text.toLowerCase();
-    if (command === '$memory$') return message.reply({ content: MEMORY });
-    if (command === '$forget$') {
-      const current = active.get(author.id);
-      if (current?.channelId === message.channelId) current.cancelled = true;
-      try {
-        memory.forget(message);
-      } catch (error) {
-        reportError('Could not forget exchanges', error);
-        return message.reply({ content: 'I couldn’t erase those exchanges. Please ask the bot owner for help.' });
-      }
-      return message.reply({ content: FORGOTTEN });
+    const canRead = () => message.member?.permissionsIn(message.channel).has(PermissionFlagsBits.ReadMessageHistory);
+    const local = controls.request(message, request.text, canRead);
+    if (local) {
+      const reply = await message.reply({ content: local.text });
+      local.sent?.(reply.id);
+      return;
     }
     if (active.has(author.id)) return;
     if (!request.text && !request.imageUrl) return message.reply({ content: HELP });
@@ -67,8 +63,8 @@ function createHandler(config, generate, memory) {
     try {
       pending = await message.reply({ content: THINKING[Math.floor(Math.random() * THINKING.length)] });
       current.answerId = pending.id;
-      const canRead = () => message.member?.permissionsIn(message.channel).has(PermissionFlagsBits.ReadMessageHistory);
       const history = canRead() ? memory.recall(message, request.text, config.users) : [];
+      current.historyIds = history.map(row => row.questionId);
       const args = { userId: author.id, input: conversation(history, message, request) };
       if (canRead() && config.channelContext) {
         args.readChannel = async () => {
@@ -81,6 +77,12 @@ function createHandler(config, generate, memory) {
       const result = current.cancelled ? null : await generate(args);
       if (current.cancelled) {
         if (!current.deleted) await pending.edit({ content: 'Request cancelled.' });
+        return;
+      }
+      if (result.memoryRequest) {
+        const reply = controls.request(message, request.text, canRead, result.memoryRequest);
+        await pending.edit({ content: reply.text });
+        reply.sent?.(pending.id);
         return;
       }
       const rest = await deliver(pending, result);
@@ -107,6 +109,7 @@ function createHandler(config, generate, memory) {
 
   handle.remove = message => {
     if (!config.channels.has(message.channelId)) return;
+    controls.remove(message);
     for (const current of active.values()) {
       if (current.questionId === message.id) current.cancelled = true;
       if (current.answerId === message.id) {
