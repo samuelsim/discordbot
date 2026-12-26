@@ -69,14 +69,20 @@ function createKirara({ generate, memory, allowedUsers, plans, participation, re
         pending = await message.reply({ content: text });
         current.answerId = pending.id;
         signal.throwIfAborted();
-        await memory.save(message, pending.id, preference, text);
+        // The insert completes synchronously. Let people forget it immediately,
+        // including while the previous batch of turns is still being summarized.
+        const receipt = pending;
+        memory.save(message, pending.id, preference, text).catch(async error => {
+          reportError('Could not save preference', error);
+          if (!stopped) await receipt.edit({ content: 'I couldn’t confirm that preference was saved. Please check what I remember.' });
+        }).catch(error => reportError('Preference status failed', error));
         return;
       }
       pending = await message.reply({ content: THINKING[Math.floor(Math.random() * THINKING.length)] });
       current.answerId = pending.id;
       signal.throwIfAborted();
       const history = canRead() ? mergePersonalContext(
-        memory.recall(message, request.text, allowedUsers), personalContext(memory, message, allowedUsers)
+        memory.recall(message, request.text, allowedUsers), personalContext(memory, message, allowedUsers), memory
       ) : [];
       current.historyIds = history.flatMap(row => [row.questionId, row.answerId]).filter(Boolean);
       const args = { platform: message.platform, userId: author.id, input: conversation(history, message, request) };

@@ -127,3 +127,20 @@ test('a reminder can be created, listed and cancelled in one room without OpenAI
   assert.match(await ask(3, 'cancel reminder 1'), /Cancelled/);
   assert.equal(generate.mock.callCount(), 0);
 });
+
+test('forget my last message removes a preference during background summarization', async t => {
+  const waiting = Promise.withResolvers();
+  const memory = new ChannelMemory(':memory:', () => waiting.promise);
+  t.after(() => memory.close());
+  const receive = createKirara({ memory });
+  for (let i = 0; i < 31; i++) await memory.save(request('one', 'q', i), 'a' + i, 'Story', 'Answer');
+  const preference = request('one', 'Remember I prefer tea', 'newest');
+  await receive(preference);
+  const lookup = () => memory.own(preference, { targetId: preference.id });
+  assert.equal(lookup().length, 1);
+  await receive(request('one', 'forget my last message', 'forget'));
+  assert.deepEqual(lookup(), []);
+  waiting.resolve(Array(8).fill(''));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(lookup(), []);
+});

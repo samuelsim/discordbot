@@ -52,6 +52,13 @@ test('falls back to a bounded selection of retained exchanges from this room, wi
   }
 });
 
+test('saved exchanges distinguish matching names and preserve identity across renames without exposing IDs', async () => {
+  const history = [row, { ...row, userId: 'second-id', answer: null }, { ...row, username: 'Al' }];
+  const { input } = await prepareRecap(msg, history);
+  assert.deepEqual(JSON.parse(input[1].content).map(r => r.speaker), ['Alex (U1)', 'Alex (U2)', 'Al (U1)']);
+  assert.doesNotMatch(JSON.stringify(input), /private-id|second-id/);
+});
+
 test('denied or revoked access discards both sources, while an empty room produces no prompt', async () => {
   let granted = false;
   const readChannel = test.mock.fn(async () => {

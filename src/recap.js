@@ -52,14 +52,20 @@ async function prepareRecap(msg, history, signal, onProgress) {
   let source = entries.length + ' eligible ordinary messages from the last 50 messages here, at most 30 days old. Exact times are unavailable.';
   if (!usedChannel) {
     const cutoff = Date.now() - RETENTION;
+    const participants = new Map();
     entries = history.filter(row => row.room === msg.roomId && row.created > cutoff)
-      .slice(-RECENT).map(row => ({
-        time: new Date(row.created).toISOString(), speaker: row.username,
-        ...(row.answer === null ? { condensedNote: row.question } : { question: row.question, answer: row.answer }),
-      }));
+      .slice(-RECENT).map(row => {
+        if (!participants.has(row.userId)) participants.set(row.userId, participants.size + 1);
+        return {
+          time: new Date(row.created).toISOString(),
+          speaker: row.username + ' (U' + participants.get(row.userId) + ')',
+          ...(row.answer === null ? { condensedNote: row.question } : { question: row.question, answer: row.answer }),
+        };
+      });
     if (!entries.length) return empty;
     source = entries.length + ' recent saved exchanges with Kirara here, from ' + entries[0].time +
-      ' to ' + entries.at(-1).time + '. Ordinary chat is unavailable. Condensed notes may omit details.';
+      ' to ' + entries.at(-1).time + '. Ordinary chat is unavailable. Condensed notes may omit details. ' +
+      'Use the U numbers to distinguish speakers with the same name.';
   }
   return {
     usedChannel,
