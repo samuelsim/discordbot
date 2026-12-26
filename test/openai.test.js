@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { OpenAI } = require('openai');
-const { availableModels, createAssistant, ModelUnavailable } = require('../src/openai');
+const { availableModels, createAssistant, summarize, ModelUnavailable } = require('../src/openai');
 
 // Exercise the real SDK's HTTP serialization and response parsing without using credentials.
 function fakeAPI(ids) {
@@ -47,6 +47,7 @@ test('uses Responses with max reasoning and discovers an upgrade without a resta
   assert.equal(body.model, 'gpt-6.3-astra');
   assert.deepEqual(body.reasoning, { effort: 'max' });
   assert.match(body.instructions, /^Kirara/);
+  assert.match(body.instructions, /30 days/);
   assert.equal(body.tools[0].type, 'web_search');
   assert.equal(body.tool_choice, 'auto');
   assert.equal(body.max_tool_calls, undefined);
@@ -127,6 +128,18 @@ test('preserves punctuation after a UTF-16 citation following an emoji', () => {
   const annotations = [{ type: 'url_citation', start_index: text.indexOf('('), end_index: text.length - 1, url }];
   const output = [{ type: 'message', content: [{ type: 'output_text', text, annotations }] }];
   assert.equal(responseText({ output }), '😺 Result [example.org](<https://example.org/abc>).');
+});
+
+test('summaries request structured output at maximum effort without any tools', async () => {
+  const { client } = fakeAPI(['gpt-6.3-astra']);
+  client.responses.create = async opts => {
+    assert.equal(opts.store, false);
+    assert.equal(opts.reasoning.effort, 'max');
+    assert.equal(opts.text.format.type, 'json_schema');
+    assert.equal(opts.tools, undefined);
+    return { status: 'completed', output_text: '{"notes":["likes tea"]}' };
+  };
+  assert.deepEqual(await summarize(client, [{ question: 'I like tea', answer: 'ok' }]), ['likes tea']);
 });
 
 test('concurrent model discovery shares one lookup and recovers immediately after rejection', async () => {

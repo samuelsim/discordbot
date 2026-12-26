@@ -1,11 +1,14 @@
 'use strict';
 
 const { once } = require('node:events');
-const { Client, Events, GatewayIntentBits, PermissionFlagsBits } = require('discord.js');
+const { mkdirSync } = require('node:fs');
+const { join } = require('node:path');
+const { Client, Events, GatewayIntentBits, PermissionFlagsBits, Partials } = require('discord.js');
 const { OpenAI } = require('openai');
 const { ConfigError, loadConfig } = require('./src/config');
-const { availableModels, createAssistant } = require('./src/openai');
+const { availableModels, createAssistant, summarize } = require('./src/openai');
 const { createHandler } = require('./src/bot');
+const { ChannelMemory } = require('./src/memory');
 const { limitNotice, reportError } = require('./src/errors');
 
 async function checkChannels(bot, channels) {
@@ -53,6 +56,7 @@ async function main() {
   // Discord includes message content for direct mentions and the bot's own messages.
   const bot = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+    partials: [Partials.Message],
     allowedMentions: { parse: [], repliedUser: false },
   });
   bot.on(Events.Error, error => reportError('Discord error', error));
@@ -73,12 +77,25 @@ async function main() {
       return;
     }
 
-    const handle = createHandler(config, createAssistant(openai, config.prompt));
+    const runtime = join(__dirname, '.runtime');
+    mkdirSync(runtime, { recursive: true });
+    const memory = new ChannelMemory(join(runtime, 'memory.sqlite'), turns => summarize(openai, turns));
+    const handle = createHandler(config, createAssistant(openai, config.prompt), memory);
+    bot.on(Events.MessageDelete, handle.remove);
+    bot.on(Events.MessageBulkDelete, messages => messages.forEach(handle.remove));
+    bot.on(Events.MessageUpdate, (before, after) => {
+      if (after.author?.id !== bot.user.id && after.editedTimestamp && before.content !== after.content) {
+        handle.remove(after);
+      }
+    });
     bot.on(Events.MessageCreate, message => {
       handle(message).catch(error => reportError('Discord reply failed', error));
     });
     for (const signal of ['SIGINT', 'SIGTERM']) {
-      process.once(signal, () => bot.destroy().catch(error => reportError('Shutdown failed', error)));
+      process.once(signal, () => {
+        memory.close();
+        bot.destroy().catch(error => reportError('Shutdown failed', error));
+      });
     }
     console.log('Kirara is online and listening for mentions.');
   } catch (error) {

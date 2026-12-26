@@ -1,6 +1,7 @@
 'use strict';
 
-const { THINKING, HELP, isRequest, readRequest, conversation } = require('./conversation');
+const { PermissionFlagsBits } = require('discord.js');
+const { THINKING, HELP, MEMORY, FORGOTTEN, isRequest, readRequest, conversation } = require('./conversation');
 const { FAILURE, limitNotice, reportError } = require('./errors');
 
 function splitReply(text) {
@@ -36,42 +37,79 @@ async function deliver(pending, { text = '', images = [] }) {
   return rest;
 }
 
-function createHandler(config, generate) {
-  const speakers = new Map();
-  const busy = new Set();
+function createHandler(config, generate, memory) {
+  const active = new Map();
 
-  return async function handle(message) {
+  async function handle(message) {
     const botId = message.client.user.id;
-    const { channelId, author } = message;
-    if (!isRequest(message, botId, config) || busy.has(author.id)) return;
-
+    const { author } = message;
+    if (!isRequest(message, botId, config)) return;
     const request = readRequest(message, botId);
-    if (!request.text && !request.imageUrl) {
-      return message.reply({ content: HELP });
+    const command = request.text.toLowerCase();
+    if (command === '$memory$') return message.reply({ content: MEMORY });
+    if (command === '$forget$') {
+      const current = active.get(author.id);
+      if (current?.channelId === message.channelId) current.cancelled = true;
+      try {
+        memory.forget(message);
+      } catch (error) {
+        reportError('Could not forget exchanges', error);
+        return message.reply({ content: 'I couldn’t erase those exchanges. Please ask the bot owner for help.' });
+      }
+      return message.reply({ content: FORGOTTEN });
     }
+    if (active.has(author.id)) return;
+    if (!request.text && !request.imageUrl) return message.reply({ content: HELP });
 
-    busy.add(author.id);
+    const current = { questionId: message.id, channelId: message.channelId };
+    active.set(author.id, current);
     let pending;
     try {
       pending = await message.reply({ content: THINKING[Math.floor(Math.random() * THINKING.length)] });
-      const history = await message.channel.messages.fetch({ before: message.id, limit: 10 });
-      const input = conversation(history, message, request, botId, config, speakers.get(channelId) ?? []);
-      const result = await generate({ userId: author.id, input });
+      current.answerId = pending.id;
+      const canRead = () => message.member?.permissionsIn(message.channel).has(PermissionFlagsBits.ReadMessageHistory);
+      const history = canRead() ? memory.recall(message, request.text, config.users) : [];
+      const args = { userId: author.id, input: conversation(history, message, request) };
+      const result = current.cancelled ? null : await generate(args);
+      if (current.cancelled) {
+        if (!current.deleted) await pending.edit({ content: 'Request cancelled.' });
+        return;
+      }
       const rest = await deliver(pending, result);
-      pending = null; // Don't overwrite a successful first chunk if a later delivery fails.
+      pending = null;
       for (const part of rest) {
-        if (part.trim()) await message.reply({ content: part });
+        if (part.trim() && !current.cancelled) await message.reply({ content: part });
       }
       console.log(new Date().toISOString(), result.images ? 'Image sent.' : 'Chat reply sent.');
-      const recent = speakers.get(channelId) ?? [];
-      speakers.set(channelId, [...recent, author.username].slice(-50));
+      if (!current.cancelled) {
+        const question = request.imageUrl ? request.text + ' [image attached]' : request.text;
+        const answer = result.images ? '[Image generated] ' + (result.text || '') : result.text;
+        memory.save(message, current.answerId, question, answer)
+          .catch(error => reportError('Could not save exchange', error));
+      }
     } catch (error) {
-      reportError('Request failed', error);
-      if (pending) await pending.edit({ content: limitNotice(error) ?? FAILURE });
+      if (!current.cancelled) reportError('Request failed', error);
+      if (pending && !current.deleted) {
+        await pending.edit({ content: current.cancelled ? 'Request cancelled.' : limitNotice(error) ?? FAILURE });
+      }
     } finally {
-      busy.delete(author.id);
+      active.delete(author.id);
     }
+  }
+
+  handle.remove = message => {
+    if (!config.channels.has(message.channelId)) return;
+    for (const current of active.values()) {
+      if (current.questionId === message.id) current.cancelled = true;
+      if (current.answerId === message.id) {
+        current.cancelled = true;
+        current.deleted = true;
+      }
+    }
+    try { memory.remove(message); }
+    catch (error) { reportError('Memory deletion failed', error); }
   };
+  return handle;
 }
 
 module.exports = { createHandler, splitReply };

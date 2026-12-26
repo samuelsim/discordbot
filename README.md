@@ -41,7 +41,26 @@ You can also run `npm test`, `npm run check` or `npm start` from a terminal. The
 
 Kirara replies only to mentions from people in configured server channels. She handles one request at a time per user.
 
-For each chat request, Kirara includes relevant exchanges from the previous ten channel messages, the first supported image per turn and up to 50 recent speaker names. The speaker list is held in memory.
+## Channel memory
+
+Each configured channel or thread has its own shared memory. Mention Kirara with `$memory$` for the retention policy or `$forget$` to erase your saved exchanges and notes in that channel. Both commands work without an OpenAI request, including during a spending limit. They leave Discord messages and other people's records in place.
+
+Kirara keeps **up to 30 days** of successful exchanges on this PC. Memory starts when this version goes online. It uses the speaker's Discord account and message references to distinguish people and link replies. Requests from members without Read Message History omit prior context. Replies remain visible in the channel.
+
+- Recent exchanges are cached in memory and saved in `.runtime/memory.sqlite` across restarts. This is a local, unencrypted SQLite file. Git ignores it. A question is stored up to 4,000 characters and an answer up to 8,000. Image files are never saved in the database.
+- At 32 detailed exchanges in a channel, one extra OpenAI request summarizes the oldest eight. Kirara keeps the newest 24 in detail. Each older exchange becomes a searchable note of up to 320 characters or is dropped as small talk. If summarization fails, a short question excerpt replaces the original. Recall combines recent turns, relevant notes, notes from the current speaker and the message being answered. Summaries can miss details.
+- Each record expires 30 days after the original question, even after summarization. Cleanup runs on startup, before recall and periodically while online. During PC downtime, expired rows remain on disk until restart. Discord edits to the question and deletions of the question or first reply can invalidate a record while the bot is online. It cannot observe changes made while offline.
+
+### Estimated local storage
+
+A synthetic 30-day benchmark used four channels and five saved exchanges per active user per day across those channels. Questions averaged 135 bytes, replies 478 bytes and retained notes 125 bytes. The mock summarizer kept 75% of older exchanges. These estimates include the SQLite indexes. Actual use varies with message length and how many notes are retained.
+
+| Daily active users | Exchanges in 30 days | Approximate database size |
+| ---: | ---: | ---: |
+| 1 | 150 | 0.2 MB |
+| 10 | 1,500 | 1.5 MB |
+| 50 | 7,500 | 7.3 MB |
+| 100 | 15,000 | 14.5 MB |
 
 ## OpenAI access and costs
 

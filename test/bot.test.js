@@ -5,8 +5,9 @@ const assert = require('node:assert/strict');
 const { Collection } = require('discord.js');
 const { parseConfig } = require('../src/config');
 const { createHandler, splitReply } = require('../src/bot');
-const { THINKING, HELP } = require('../src/conversation');
+const { HELP, MEMORY, FORGOTTEN } = require('../src/conversation');
 const { FAILURE } = require('../src/errors');
+const { ChannelMemory } = require('../src/memory');
 
 const channelId = '1234567890123456789';
 const bot = { id: '99', username: 'Kitty', bot: true };
@@ -14,7 +15,16 @@ const env = { CHANNEL_IDS: channelId, TOKEN: 'test', OPENAI_API_KEY: 'test' };
 const config = parseConfig(env);
 const image = { contentType: 'image/png', url: 'https://cdn.discordapp.com/test.png' };
 
-test.beforeEach(t => t.mock.method(console, 'log', () => {}));
+let memory;
+test.beforeEach(t => {
+  t.mock.method(console, 'log', () => {});
+  memory = new ChannelMemory(':memory:', async batch => batch.map(x => x.question));
+  t.after(() => memory.close());
+});
+
+function handler(generate, settings = config) {
+  return createHandler(settings, generate, memory);
+}
 
 test('accepts DISCORD_TOKEN on its own and gives it precedence over TOKEN', () => {
   assert.equal(parseConfig({ ...env, TOKEN: undefined, DISCORD_TOKEN: 'alternate' }).token, 'alternate');
@@ -29,13 +39,14 @@ function message(overrides = {}) {
   return {
     id: '10', channelId, guildId: 'server', client: { user: bot },
     author: { id: '1', username: 'Alex', bot: false },
-    mentions: { users: new Set([bot.id]) }, content: '<@99> Hello',
+    member: { permissionsIn: () => ({ has: () => true }) },
+    mentions: { users: new Collection([[bot.id, bot]]) }, content: '<@99> Hello',
     attachments: new Collection(),
     edits, replies, fetches, history,
     channel: { messages: { async fetch(options) { fetches.push(options); return history; } } },
     async reply(payload) {
       replies.push(payload);
-      return { async edit(update) { edits.push(update); } };
+      return { id: this.id + "-answer", async edit(update) { edits.push(update); } };
     },
     ...overrides,
   };
@@ -63,61 +74,116 @@ test('ignores DMs, channel substrings, bots, webhooks, other users and non-menti
   assert.equal(generate.mock.callCount(), 0);
 });
 
-test('only forwards conversation participants, oldest first, with one copy of the current image', async () => {
-  const msg = message({ content: '<@!99> Look', attachments: new Collection([['file', image]]) });
-  msg.history.set('9', message({ author: bot, content: THINKING[0] }));
-  msg.history.set('8', message({ author: { bot: true, id: '55' }, content: 'unrelated' }));
-  msg.history.set('7', message({ author: bot, content: 'Hi' }));
-  msg.history.set('6', message({ mentions: { users: new Set() }, content: 'private' }));
-  msg.history.set('5', message({ author: { id: '2', username: 'Kim' }, content: '<@99> Hey' }));
+test('keeps speakers and replies linked across interleaved turns, without repeating old images', async () => {
   const generate = test.mock.fn(async () => ({ text: 'A kitten.' }));
-  await createHandler(config, generate)(msg);
-  const { input } = generate.mock.calls[0].arguments[0];
-  assert.deepEqual(msg.fetches, [{ before: '10', limit: 10 }]);
-  assert.deepEqual(input, [
-    { role: 'user', content: [{ type: 'input_text', text: 'Kim: Hey' }] },
-    { role: 'assistant', content: 'Hi' },
-    { role: 'user', content: [
-      { type: 'input_text', text: 'Alex: Look' },
-      { type: 'input_image', image_url: image.url, detail: 'auto' },
-    ] },
-  ]);
-  assert.deepEqual(msg.edits, [{ content: 'A kitten.' }]);
+  const handle = handler(generate, { ...config, channels: new Set([channelId, 'other']) });
+  const first = message({ id: '11', content: '<@!99> Look', attachments: new Collection([['file', image]]) });
+  const kim = { id: '2', username: 'Kim' };
+  await handle(first);
+  await handle(message({ id: '12', author: kim, content: '<@99> What is its name?' }));
+  await handle(message({ id: '13', reference: { messageId: '11-answer' } }));
+  await handle(message({ id: '14', channelId: 'other', author: kim }));
+  const inputs = generate.mock.calls.map(c => c.arguments[0].input);
+  assert.deepEqual(first.fetches, []);
+  assert.equal(inputs[0][0].content[1].image_url, image.url);
+  assert.doesNotMatch(JSON.stringify(inputs[2]), /cdn.discordapp|Recent speakers/);
+  assert.match(inputs[2][0].content, /Alex \(U1\): Look/);
+  assert.equal(inputs[2][1].content, '[#2 replying to #1] A kitten.');
+  assert.match(inputs[2][2].content, /Kim \(U2\)/);
+  assert.match(inputs[2].at(-1).content[0].text, /replying to #2\] Alex \(U1\)/);
+  assert.equal(inputs[3].length, 1);
 });
 
-test('keeps previous speakers in their own channel', async () => {
-  const generate = test.mock.fn(async () => ({ text: 'Hello' }));
-  const handle = createHandler({ ...config, channels: new Set([channelId, 'other']) }, generate);
-  await handle(message());
-  await handle(message({ author: { id: '2', username: 'Kim' } }));
-  await handle(message({ channelId: 'other', author: { id: '3', username: 'Jess' } }));
-  const inputs = generate.mock.calls.map(call => JSON.stringify(call.arguments[0].input));
-  assert.match(inputs[1], /Alex/);
-  assert.doesNotMatch(inputs[2], /Alex|Kim/);
+test('namesakes keep distinct answers when the second request finishes first', async () => {
+  const wait = Promise.withResolvers();
+  const generate = test.mock.fn(({ userId }) => userId === '1' ? wait.promise : { text: 'Coffee.' });
+  const handle = handler(generate);
+  const now = Date.now();
+  const first = message({ id: '21', createdTimestamp: now - 2, content: '<@99> Tea?' });
+  const second = message({ id: '22', createdTimestamp: now - 1, content: '<@99> Coffee?',
+    author: { id: '2', username: 'Alex' } });
+  const pending = handle(first);
+  await handle(second);
+  assert.equal(second.edits[0].content, 'Coffee.');
+  assert.deepEqual(first.edits, []);
+  wait.resolve({ text: 'Tea.' });
+  await pending;
+  await handle(message({ id: '23', author: second.author, reference: { messageId: '21-answer' } }));
+  const { input } = generate.mock.calls[2].arguments[0];
+  assert.match(input[0].content, /Alex \(U1\): Tea\?/);
+  assert.equal(input[1].content, '[#2 replying to #1] Tea.');
+  assert.match(input[2].content, /Alex \(U2\): Coffee\?/);
+  assert.equal(input[3].content, '[#4 replying to #3] Coffee.');
+  assert.match(input[4].content[0].text, /replying to #2\] Alex \(U2\)/);
+});
+
+test('memory explanations and forgetting work locally, even when the API cannot reply', async () => {
+  const generate = test.mock.fn();
+  const handle = handler(generate);
+  const info = message({ content: '<@99> $memory$' });
+  await memory.save(info, '5', 'Question', 'Response');
+  await handle(info);
+  assert.equal(info.replies[0].content, MEMORY);
+  assert.match(MEMORY, /30 days/);
+  const forget = message({ content: '<@99> $forget$' });
+  await handle(forget);
+  assert.equal(forget.replies[0].content, FORGOTTEN);
+  assert.deepEqual(memory.recall(info, ''), []);
+  assert.equal(generate.mock.callCount(), 0);
 });
 
 test('natural text and image replies support a caption, without saving any binary data', async () => {
   const png = Buffer.from('mock image bytes');
   const generate = test.mock.fn(async () => ({ images: [png], text: 'Here you go!' }));
   const msg = message({ content: '<@!99> Draw a planet please' });
-  await createHandler(config, generate)(msg);
+  await handler(generate)(msg);
   assert.match(generate.mock.calls[0].arguments[0].input.at(-1).content[0].text, /Draw a planet please/);
   assert.equal(msg.edits[0].files[0].name, 'kirara-1.png');
   assert.equal(msg.edits[0].files[0].attachment, png);
   assert.equal(msg.edits[0].content, 'Here you go!');
+  const saved = memory.recall(msg, '');
+  assert.match(saved[0].answer, /Image generated/);
+  assert.doesNotMatch(JSON.stringify(saved), /mock image bytes/);
 });
 
 test('bare mentions and unsupported file-only messages return help without calling OpenAI', async () => {
   const generate = test.mock.fn();
   const msg = message({ content: '<@99>', attachments: new Collection([['x', { contentType: 'text/plain' }]]) });
-  await createHandler(config, generate)(msg);
+  await handler(generate)(msg);
   assert.deepEqual(msg.replies, [{ content: HELP }]);
   assert.equal(generate.mock.callCount(), 0);
 });
 
+test('never grants channel history to a member who cannot read it', async () => {
+  const msg = message({ member: { permissionsIn: () => ({ has: () => false }) } });
+  await memory.save({ ...msg, id: '8' }, '9', 'private question', 'private reply');
+  const generate = test.mock.fn(async () => ({ text: 'I have no context.' }));
+  await handler(generate, config)(msg);
+  const args = generate.mock.calls[0].arguments[0];
+  assert.equal(args.input.length, 1);
+  assert.doesNotMatch(JSON.stringify(args.input), /private/);
+});
+
+test('forgetting or deleting a question in flight prevents the reply and memory write', async () => {
+  for (const action of ['forget', 'delete']) {
+    const started = Promise.withResolvers();
+    const wait = Promise.withResolvers();
+    const handle = handler(() => { started.resolve(); return wait.promise; });
+    const msg = message();
+    const pending = handle(msg);
+    await started.promise;
+    if (action === 'delete') handle.remove(msg);
+    else await handle(message({ id: '11', content: '<@99> $forget$' }));
+    wait.resolve({ text: 'obsolete' });
+    await pending;
+    assert.equal(msg.edits[0].content, 'Request cancelled.');
+    assert.deepEqual(memory.recall(msg, ''), []);
+  }
+});
+
 test('ignores simultaneous requests by one user and unlocks after success', async () => {
   const generate = test.mock.fn(async () => ({ text: 'Hello' }));
-  const handle = createHandler(config, generate);
+  const handle = handler(generate);
   const second = message();
   await Promise.all([handle(message()), handle(second)]);
   assert.equal(second.replies.length, 0);
@@ -133,14 +199,14 @@ test('splits without dropping characters or splitting a surrogate pair and sends
   assert.ok(parts.every(part => part.length <= 2000 && part.isWellFormed()));
   assert.equal(parts.join(''), text);
   const msg = message();
-  await createHandler(config, async () => ({ text }))(msg);
+  await handler(async () => ({ text }))(msg);
   assert.deepEqual([msg.edits[0].content, ...msg.replies.slice(1).map(item => item.content)], parts);
 });
 
 test('attaches very long answers instead of flooding a channel', async () => {
   const msg = message();
   const text = 'x'.repeat(8001);
-  await createHandler(config, async () => ({ text }))(msg);
+  await handler(async () => ({ text }))(msg);
   assert.equal(msg.edits[0].files[0].attachment.toString(), text);
   assert.equal(msg.replies.length, 1);
 });
@@ -149,7 +215,7 @@ test('replaces the pending message on error, hides secrets and unlocks the user'
   const log = t.mock.method(console, 'error', () => {});
   const fail = new Error('sensitive information');
   fail.status = 500;
-  const handle = createHandler(config, async () => { throw fail; });
+  const handle = handler(async () => { throw fail; });
   for (let i = 0; i < 2; i++) {
     const msg = message();
     await handle(msg);
@@ -173,12 +239,32 @@ test('monthly spending, credits, generic quota and throttling get distinct safe 
       throw Object.assign(new Error('private details'), { status: 429, code, type: 'insufficient_quota' });
     });
     const msg = message({ content: '<@99> Draw an owl' });
-    await createHandler(config, generate)(msg);
+    await handler(generate)(msg);
     assert.equal(generate.mock.callCount(), 1);
     assert.match(msg.edits[0].content, expected);
     assert.doesNotMatch(msg.edits[0].content, /private details|\$200/);
   }
   assert.doesNotMatch(JSON.stringify(log.mock.calls), /private details/);
+  assert.deepEqual(memory.recall(message(), ''), []);
+});
+
+test('a nested key spend error leaves no history and the next user request can succeed', async t => {
+  t.mock.method(console, 'error', () => {});
+  let calls = 0;
+  const handle = handler(async () => {
+    if (++calls === 1) throw Object.assign(new Error(), {
+      status: 429, error: { type: 'insufficient_quota', code: 'api_key_spend_limit_exceeded' },
+    });
+    return { text: 'Back online.' };
+  });
+  const failed = message();
+  await handle(failed);
+  assert.equal(calls, 1);
+  assert.match(failed.edits[0].content, /monthly API spending limit/);
+  const next = message({ id: '11' });
+  await handle(next);
+  assert.equal(next.edits[0].content, 'Back online.');
+  assert.deepEqual(memory.recall(next, '').map(row => row.questionId), ['11']);
 });
 
 test('preserves a citation across a Discord split', () => {

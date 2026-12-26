@@ -8,9 +8,9 @@ const THINKING = [
   'Kirara puts on her thinking cap...',
   'Kirara is performing mental gymnastics...',
 ];
-const { FAILURE } = require('./errors');
-const HELP = 'Mention me with a question, attach a picture, or ask me to draw something, nya~';
-const STATUS_MESSAGES = new Set([...THINKING, FAILURE, HELP]);
+const HELP = 'Mention me with a question, attach a picture, or ask me to draw something. I remember up to 30 days. Ask me $memory$ for details, nya~';
+const MEMORY = 'I remember our conversations in this channel for up to 30 days, nya~ Older exchanges become short notes. Other people here can ask about them. Mention me with $forget$ to erase your exchanges here. This leaves the original Discord messages in place.';
+const FORGOTTEN = 'I’ve forgotten your saved exchanges in this channel. The messages on Discord are still there, nya~';
 
 function isRequest(message, botId, config) {
   return Boolean(message.guildId && !message.author.bot && !message.webhookId &&
@@ -32,30 +32,41 @@ function readRequest(message, botId) {
   return { text, imageUrl: image?.url };
 }
 
-function userTurn(username, { text, imageUrl }, speakers = []) {
-  const content = [];
-  if (speakers.length) {
-    content.push({ type: 'input_text', text: 'Recent speakers, oldest first: ' + speakers.join(', ') });
-  }
-  content.push({ type: 'input_text', text: username + ': ' + (text || 'What is in this image?') });
-  if (imageUrl) content.push({ type: 'input_image', image_url: imageUrl, detail: 'auto' });
-  return { role: 'user', content };
-}
-
-function conversation(history, message, request, botId, config, speakers) {
+function conversation(history, message, request) {
+  // Request-local labels keep namesakes distinct without sending account IDs.
   const input = [];
-  for (const previous of [...history.values()].reverse()) {
-    if (previous.author.id === botId) {
-      if (previous.content && !STATUS_MESSAGES.has(previous.content)) {
-        input.push({ role: 'assistant', content: previous.content });
-      }
-    } else if (isRequest(previous, botId, config)) {
-      const turn = readRequest(previous, botId);
-      if (turn.text || turn.imageUrl) input.push(userTurn(previous.author.username, turn));
+  const participants = new Map();
+  const turns = new Map();
+  function speaker(userId, username) {
+    if (!participants.has(userId)) participants.set(userId, participants.size + 1);
+    return username + ' (U' + participants.get(userId) + ')';
+  }
+  function label(id, parentId) {
+    const number = input.length + 1;
+    const parent = turns.get(parentId);
+    if (id) turns.set(id, number);
+    return parent ? '[#' + number + ' replying to #' + parent + ']' : '[#' + number + ']';
+  }
+
+  for (const row of history) {
+    const user = speaker(row.userId, row.username);
+    const date = new Date(row.created).toISOString().slice(0, 10);
+    const prefix = label(row.questionId, row.parentId) + ' ' + date + ' ' + user;
+    if (row.answer === null) {
+      if (row.answerId) turns.set(row.answerId, input.length + 1);
+      input.push({ role: 'user', content: prefix + ' [condensed note]: ' + row.question });
+    } else {
+      input.push({ role: 'user', content: prefix + ': ' + row.question });
+      input.push({ role: 'assistant', content: label(row.answerId, row.questionId) + ' ' + row.answer });
     }
   }
-  input.push(userTurn(message.author.username, request, speakers));
+  const parent = message.reference?.messageId;
+  const outside = parent && !turns.has(parent) ? ' [reply to a channel message]' : '';
+  const prefix = label(message.id, parent) + ' ' + speaker(message.author.id, message.author.username);
+  const content = [{ type: 'input_text', text: prefix + outside + ': ' + (request.text || 'What is in this image?') }];
+  if (request.imageUrl) content.push({ type: 'input_image', image_url: request.imageUrl, detail: 'auto' });
+  input.push({ role: 'user', content });
   return input;
 }
 
-module.exports = { THINKING, HELP, isRequest, readRequest, conversation };
+module.exports = { THINKING, HELP, MEMORY, FORGOTTEN, isRequest, readRequest, conversation };
