@@ -13,6 +13,7 @@ Double-click **Kirara.cmd** and choose **1 Start**. The bot runs in the backgrou
 | 3 | `.\Kirara.cmd stop` | Stops the background process. |
 | 4 | `.\Kirara.cmd check` | Checks model and Discord channel access without sending messages or generating replies. |
 | 5 | `.\Kirara.cmd test` | Runs the offline tests. |
+| 6 | `.\Kirara.cmd usage` | Prints the local API usage report without connecting to either service. |
 
 Stop and restart Kirara after changing settings or the prompt. Run only one copy per Discord token to avoid duplicate replies and API charges. The launcher keeps logs and process information in `.runtime`.
 
@@ -85,6 +86,12 @@ A synthetic 30-day benchmark used four channels and five saved exchanges per act
 Try `@Kirara What did we just decide about dinner?` When the answer depends on surrounding chat, Kirara can request text from the **last 50 messages in the same channel** before the mention. This requires [Message Content Intent](https://docs.discord.com/developers/events/gateway#message-content-intent) for the application in the Discord Developer Portal and Read Message History for both the bot and the requester. The startup check reports the application setting. Kirara checks the member’s permissions at request time.
 
 Kirara filters out messages over 30 days old, bot messages, webhooks, system messages, exchanges with Kirara and authors excluded by `ALLOWED_USER_IDS`. It sends the remaining usernames and text to OpenAI for that reply. It leaves both the ordinary chat and the answer based on it out of local memory. The follow-up request has no web search tool. Let channel members know about this behavior before using it with private discussions.
+
+## API usage report
+
+Run `.\Kirara.cmd usage` to see UTC month-to-date totals, estimated costs, and a 30-day projection based on recorded days. It starts at installation. `.runtime/usage.sqlite` holds daily counts by model and request type without message text, IDs, prompts or response data. Memory batches and context requests count separately. Reasoning is already part of output tokens.
+
+Estimates use [standard API pricing](https://developers.openai.com/api/docs/pricing) for GPT-6.3 Astra and GPT-Image-2.6 Sunburst. Missing tool usage and unknown prices make the estimate partial. Interrupted streams may never return usage. The $200 comparison is illustrative. The report cannot see your credit grant, billing cycle, account balance or spending elsewhere. It never blocks a request.
 
 ## OpenAI access and costs
 

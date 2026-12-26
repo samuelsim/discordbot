@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { responseText } = require('./citations');
-const { ModelUnavailable } = require('./errors');
+const { ModelUnavailable, reportError } = require('./errors');
 
 const CHAT_RULES = [
   'This is a group chat. U numbers identify participants within this request. Follow the reply links and address the last speaker. Never repeat the internal labels.',
@@ -127,6 +127,7 @@ async function readStream(stream, onProgress, signal) {
     if (event.type === 'response.completed') return event.response;
     if (event.type === 'error') throw responseError(event.error ?? event);
     if (event.type === 'response.failed' || event.type === 'response.incomplete') {
+      if (event.response?.usage) return event.response;
       throw responseError(event.response?.error);
     }
     const stage = progressStage(event);
@@ -140,23 +141,27 @@ async function readStream(stream, onProgress, signal) {
   throw new Error('OpenAI stream ended before completion');
 }
 
-async function respond(client, options, { onProgress, signal } = {}) {
+async function respond(client, options, { onProgress, signal, usage, kind = 'chat' } = {}) {
   signal?.throwIfAborted();
   const body = { ...options, reasoning: { effort: 'max' }, store: false };
   if (onProgress) body.stream = true;
   const result = await client.responses.create(body, { signal });
   const response = onProgress ? await readStream(result, onProgress, signal) : result;
+  if (response) {
+    try { usage?.record(kind, response); }
+    catch (error) { reportError('Usage was not recorded', error); }
+  }
   signal?.throwIfAborted();
   if (response?.status !== 'completed') throw responseError(response?.error);
   return response;
 }
 
-function createAssistant(client, prompt) {
+function createAssistant(client, prompt, usage) {
   return async function generate({ platform, userId, input, readChannel, onProgress, signal }) {
     signal?.throwIfAborted();
     const models = await availableModels(client);
     signal?.throwIfAborted();
-    const progress = { onProgress, signal };
+    const progress = { onProgress, signal, usage };
     const safety_identifier = createHash('sha256').update(platform + ':' + userId).digest('hex');
 
     if (!models.chat) throw new ModelUnavailable('No compatible Astra model is available.');
@@ -191,7 +196,7 @@ function createAssistant(client, prompt) {
       response = await respond(client, {
         ...options, input: [...input, ...response.output, ...results],
         tools: models.image ? [imageTool] : [],
-      }, progress);
+      }, { ...progress, kind: 'context' });
       outputs.push(...response.output);
     }
     const text = responseText(response);
@@ -206,7 +211,7 @@ function createAssistant(client, prompt) {
   };
 }
 
-async function summarize(client, turns) {
+async function summarize(client, turns, usage) {
   const { chat } = await availableModels(client);
   if (!chat) throw new ModelUnavailable('No compatible Astra model is available.');
   const response = await respond(client, {
@@ -225,7 +230,7 @@ async function summarize(client, turns) {
         properties: { notes: { type: 'array', items: { type: 'string' } } },
       },
     } },
-  });
+  }, { usage, kind: 'summary' });
   return JSON.parse(response.output_text).notes;
 }
 

@@ -310,3 +310,17 @@ test('concurrent model discovery shares one lookup and recovers immediately afte
   client.models.list = async () => ({ data: [{ id: 'gpt-7-astra' }] });
   assert.equal((await availableModels(client)).chat, 'gpt-7-astra');
 });
+
+test('usage tracking counts each API response once and never interrupts delivery', async t => {
+  const msg = { type: 'message', content: [{ type: 'output_text', text: 'OK' }] };
+  const done = output => [{ type: 'response.completed', response: { status: 'completed', output } }];
+  const { client } = fakeAPI(['gpt-6.3-astra'], [
+    done([{ type: 'function_call', name: 'read_channel_context', call_id: 'ctx' }]), done([msg]),
+  ]);
+  const record = t.mock.fn(() => { throw new Error('Unwritable'); });
+  t.mock.method(console, 'error', () => {});
+  const generate = createAssistant(client, 'Kirara', { record });
+  const reply = await generate({ userId: '1', input: [], readChannel: async () => [], onProgress() {} });
+  assert.equal(reply.text, 'OK');
+  assert.deepEqual(record.mock.calls.map(c => c.arguments[0]), ['chat', 'context']);
+});

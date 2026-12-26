@@ -10,7 +10,18 @@ const { createKirara } = require('./src/core');
 const { ChannelMemory } = require('./src/memory');
 const { limitNotice, reportError } = require('./src/errors');
 
+const { UsageLedger } = require('./src/usage');
+
 async function main() {
+  const runtime = join(__dirname, '.runtime');
+  const usagePath = join(runtime, 'usage.sqlite');
+  if (process.argv.includes('--usage')) {
+    mkdirSync(runtime, { recursive: true });
+    const usage = new UsageLedger(usagePath);
+    try { console.log(usage.report()); }
+    finally { usage.close(); }
+    return;
+  }
   const checkOnly = process.argv.includes('--check');
   const config = loadConfig(__dirname);
   const openai = new OpenAI({ apiKey: config.apiKey, maxRetries: 0 });
@@ -37,17 +48,20 @@ async function main() {
       return;
     }
 
-    const runtime = join(__dirname, '.runtime');
     mkdirSync(runtime, { recursive: true });
-    const memory = new ChannelMemory(join(runtime, 'memory.sqlite'), turns => summarize(openai, turns));
+    let usage;
+    try { usage = new UsageLedger(usagePath); }
+    catch (error) { reportError('Local usage reporting unavailable', error); }
+    const memory = new ChannelMemory(join(runtime, 'memory.sqlite'), turns => summarize(openai, turns, usage));
     const handle = createKirara({
-      generate: createAssistant(openai, config.prompt), memory, allowedUsers: adapter.allowedUsers,
+      generate: createAssistant(openai, config.prompt, usage), memory, allowedUsers: adapter.allowedUsers,
     });
     adapter.start(handle);
     for (const signal of ['SIGINT', 'SIGTERM']) {
       process.once(signal, () => {
         handle.stop();
         memory.close();
+        usage?.close();
         adapter.stop().catch(error => reportError('Shutdown failed', error));
       });
     }

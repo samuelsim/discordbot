@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('start', 'status', 'stop', 'check', 'test')]
+    [ValidateSet('start', 'status', 'stop', 'check', 'test', 'usage')]
     [string]$Action = 'status'
 )
 
@@ -18,8 +18,8 @@ if ($Action -eq 'test') {
     & $node --test 'test/*.test.js'
     exit $LASTEXITCODE
 }
-if ($Action -eq 'check') {
-    & $node index.js --check
+if ($Action -in 'check', 'usage') {
+    & $node index.js "--$Action"
     exit $LASTEXITCODE
 }
 
