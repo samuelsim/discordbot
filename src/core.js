@@ -9,6 +9,7 @@ const { createPlanControls } = require('./plan-controls');
 const { extractPreference, personalContext, mergePersonalContext } = require('./social');
 const { catchUpIntent, prepareRecap } = require('./recap');
 const { wrapped } = require('./wrapped');
+const { createGame } = require('./game');
 const { deliver } = require('./delivery');
 
 const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?:generating|working on (?:this|it)))[.!]?$/i;
@@ -17,6 +18,7 @@ const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?
 // be stable and unique across rooms, including after a process restart.
 function createKirara({ generate, memory, allowedUsers, plans, participation }) {
   const planner = plans && createPlanControls(plans);
+  const game = createGame();
   const active = new Map();
   let stopped = false;
   const controls = createMemoryControls(memory, active);
@@ -25,7 +27,8 @@ function createKirara({ generate, memory, allowedUsers, plans, participation }) 
     if (stopped || (message.authorized && !message.authorized())) return;
     const { author, canRead } = message;
     const request = { text: message.content, imageUrl: message.imageUrl };
-    const local = participation?.request(message) ?? controls.request(message, request.text, canRead);
+    const local = participation?.request(message) ?? controls.request(message, request.text, canRead)
+      ?? game.request(message);
     if (local) {
       const reply = await message.reply({ content: local.text });
       local.sent?.(reply.id);
@@ -135,6 +138,7 @@ function createKirara({ generate, memory, allowedUsers, plans, participation }) 
   handle.revoke = message => {
     const job = active.get(message.author.id);
     if (job?.roomId === message.roomId) job.cancel();
+    game.revoke(message);
     controls.revoke(message);
     planner?.revoke(message);
   };
@@ -164,6 +168,7 @@ function createKirara({ generate, memory, allowedUsers, plans, participation }) 
   };
   handle.stop = () => {
     stopped = true;
+    game.stop();
     participation?.stop();
     planner?.stop();
     for (const job of active.values()) job.cancel();

@@ -93,3 +93,19 @@ test('Group Wrapped shares counts only in the requested room with history access
   assert.match(msg.replies[1], /permission/);
   assert.equal(generate.mock.callCount(), 0);
 });
+
+test('number games bypass the API and are cleared on revocation by the organizer', async t => {
+  const generate = t.mock.fn();
+  const memory = new ChannelMemory(':memory:', async () => []);
+  t.after(() => memory.close());
+  const receive = createKirara({ generate, memory });
+  t.after(receive.stop);
+  const starter = request('one', 'Start a number game', 1);
+  await receive(starter);
+  assert.match(starter.replies[0], /10 guesses/);
+  receive.revoke(starter);
+  const check = request('one', 'number game status', 2);
+  await receive(check);
+  assert.match(check.replies[0], /No number game/);
+  assert.equal(generate.mock.callCount(), 0);
+});

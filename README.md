@@ -79,7 +79,7 @@ The bot considers a conversation after two enrolled people speak and the room go
 
 Mention Kirara with “start a plan for dinner on Friday at 7”. The organizer starts on the going list. Discord members can use the **Going**, **Maybe** and **Count me out** buttons or mention her with “count me in”, “mark me as maybe” or “count me out”. The original board updates in place. Anyone with access can ask “show the plan”. Only the organizer can say “edit the plan to dinner on Saturday at 7” or “close the plan”.
 
-These direct requests work offline from OpenAI. If Kirara interprets other wording using the model, she asks for “confirm plan” or “cancel plan” within two minutes before a change. A plan holds its details, organizer and RSVPs locally for up to 30 days from creation. There is one plan per room. Closing it clears the roster. A Discord deletion of the original question or the board while online can also end it. Previously posted chat messages may still be visible.
+These direct requests work offline from OpenAI. If Kirara interprets other wording using the model, she asks for “confirm plan” or “cancel plan” within two minutes before a change. Room members can see the organizer and RSVP names. A plan holds its details, organizer and RSVPs locally for up to 30 days from creation. There is one plan per room. Closing it clears the roster. A Discord deletion of the original question or the board while online can also end it. Previously posted chat messages may still be visible.
 
 ## Channel memory
 
@@ -112,6 +112,10 @@ A synthetic 30-day benchmark used four channels and five saved exchanges per act
 ## Catching up
 
 Mention Kirara with “catch me up” or “what did I miss?” to summarize recent discussion, decisions, open questions and follow-ups. She uses eligible ordinary Discord messages when available, otherwise up to 24 recent saved exchanges in the same room. The recap identifies the sample. Kirara cannot see your last read position. Recaps use no search or image tools and are excluded from saved conversations.
+
+## Number game
+
+Say `@Kirara start a number game` and let friends join with `@Kirara guess 42`. You share ten guesses to find a number from 1 to 100. Kirara gives higher/lower and warmer/colder hints. Ask for “number game status”, “leave the number game” or, as starter, “stop the number game”. The room can see guesses and the current leader. The game uses no OpenAI calls and stays in RAM for up to ten minutes or until a restart. Earlier chat posts may remain.
 
 ## Group Wrapped
 
