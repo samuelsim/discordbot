@@ -69,6 +69,12 @@ Say `@Kirara cancel this request` or `@Kirara stop generating` in the same chann
 
 Kirara uses [OpenAI streaming events](https://developers.openai.com/api/docs/guides/streaming-responses) for the activity labels. She keeps drafts, search queries and intermediate reasoning out of Discord. Progress updates require no separate model calls.
 
+## Optional proactive replies on Discord
+
+Proactive replies are disabled by default in every room. With on-demand message access available, a moderator with Manage Channels can mention Kirara with “enable proactive replies”. Each participant must separately mention her with “opt in to proactive replies”. Use “proactive status” or “opt out of proactive replies” for yourself. A moderator can say “disable proactive replies”. Disabling or restarting clears enrollment.
+
+The bot considers a conversation after two enrolled people speak and the room goes quiet for 20 seconds. It uses up to eight of their messages from the last three minutes. It fetches only eligible message IDs, checks permissions again and sends the text and names to OpenAI for one decision, without search, images or saved history. Another speaker who has not opted in interrupts the sequence. Edits, deletions and new messages can cancel a pending decision. There is a 15-minute cooldown per room even when Kirara stays silent. A decision uses the API even if she posts nothing. The enrollment applies only to spontaneous replies. Explicit questions about recent chat follow the separate on-demand access rules below.
+
 ## Group plans
 
 Mention Kirara with “start a plan for dinner on Friday at 7”. The organizer starts on the going list. Discord members can use the **Going**, **Maybe** and **Count me out** buttons or mention her with “count me in”, “mark me as maybe” or “count me out”. The original board updates in place. Anyone with access can ask “show the plan”. Only the organizer can say “edit the plan to dinner on Saturday at 7” or “close the plan”.
@@ -86,7 +92,7 @@ Each configured channel or thread has its own shared memory. Kirara handles thes
 
 Forgetting removes your selected exchanges and notes from Kirara’s memory in this channel. Original Discord messages and other people’s records stay in place.
 
-Kirara keeps **up to 30 days** of successful exchanges on this PC. Memory starts when this version goes online. It uses the speaker's Discord account and message references to distinguish people and link replies. Requests from members without Read Message History omit prior context. Replies remain visible in the channel.
+Kirara keeps **up to 30 days** of successful exchanges on this PC. Memory starts when this version goes online. It uses the speaker's Discord account and message references to distinguish people and link replies. Requests from Discord members without Read Message History omit prior context. Replies remain visible in the channel.
 
 - Recent exchanges are cached in memory and saved in `.runtime/memory.sqlite` across restarts. This is a local, unencrypted SQLite file. Git ignores it. A question is stored up to 4,000 characters and an answer up to 8,000. Image files are never saved in the database.
 - At 32 detailed exchanges in a channel, one extra OpenAI request summarizes the oldest eight. Kirara keeps the newest 24 in detail. Each older exchange becomes a searchable note of up to 320 characters or is dropped as small talk. If summarization fails, a short question excerpt replaces the original. Recall combines recent turns, relevant notes, notes from the current speaker and the message being answered. Summaries can miss details.
@@ -125,4 +131,4 @@ Kirara checks [available models](https://developers.openai.com/api/reference/res
 
 Local hosting still uses the OpenAI API. Check [API usage](https://platform.openai.com/usage) and the [pricing page](https://developers.openai.com/api/docs/pricing) for costs. Kirara relies on the limits configured in OpenAI. If the key, project or organization hits its monthly spending limit, Kirara explains when replies can resume. Depleted credits, other quota failures and temporary rate limits get distinct notices. Failed requests are never automatically retried. The bot stays online.
 
-The Responses API uses `store: false`. Requests for a user include a hashed Discord ID as a safety identifier. The launcher avoids logging conversation text, image URLs and keys. Keep your `.env` and `.runtime` folder private.
+The Responses API uses `store: false`. Requests for a user include a hashed platform and account ID as a safety identifier. The launcher avoids logging conversation text, image URLs and keys. Keep your `.env` and `.runtime` folder private.

@@ -14,7 +14,7 @@ const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?
 
 // Each adapter supplies authorized, normalized requests. Its event IDs must
 // be stable and unique across rooms, including after a process restart.
-function createKirara({ generate, memory, allowedUsers, plans }) {
+function createKirara({ generate, memory, allowedUsers, plans, participation }) {
   const planner = plans && createPlanControls(plans);
   const active = new Map();
   let stopped = false;
@@ -24,7 +24,7 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
     if (stopped || (message.authorized && !message.authorized())) return;
     const { author, canRead } = message;
     const request = { text: message.content, imageUrl: message.imageUrl };
-    const local = controls.request(message, request.text, canRead);
+    const local = participation?.request(message) ?? controls.request(message, request.text, canRead);
     if (local) {
       const reply = await message.reply({ content: local.text });
       local.sent?.(reply.id);
@@ -132,8 +132,11 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
     controls.revoke(message);
     planner?.revoke(message);
   };
+  handle.observe = participation?.observe;
+  handle.clear = participation?.clear;
   handle.rsvp = planner?.rsvp;
   handle.remove = message => {
+    participation?.remove(message);
     planner?.remove(message);
     if (stopped) return;
     controls.remove(message);
@@ -155,6 +158,7 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
   };
   handle.stop = () => {
     stopped = true;
+    participation?.stop();
     planner?.stop();
     for (const job of active.values()) job.cancel();
   };

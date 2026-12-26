@@ -350,3 +350,19 @@ test('dedicated catch-up requests have no tools and use the context ledger', asy
   assert.equal(posts[0].body.reasoning.effort, 'max');
   assert.equal(record.mock.calls[0].arguments[0], 'context');
 });
+
+test('voluntary participation can remain silent and cannot use tools or access memory', async t => {
+  const { createParticipant } = require('../src/openai');
+  const record = t.mock.fn();
+  const client = {
+    models: { list: async () => ({ data: [{ id: 'gpt-6.3-astra' }] }) },
+    responses: { create: t.mock.fn(async () => ({ status: 'completed', output_text: '{"reply":""}' })) },
+  };
+  const decide = createParticipant(client, 'Kirara', { record });
+  assert.equal(await decide({ userId: 'a', conversation: [], signal: new AbortController().signal }), '');
+  const body = client.responses.create.mock.calls[0].arguments[0];
+  assert.equal(body.tools, undefined);
+  assert.equal(body.reasoning.effort, 'max');
+  assert.equal(body.store, false);
+  assert.equal(record.mock.calls[0].arguments[0], 'proactive');
+});

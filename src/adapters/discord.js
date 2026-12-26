@@ -71,13 +71,20 @@ function identity(message) {
 function discordHandler(config, handle) {
   async function receive(message) {
     const botId = message.client.user.id;
-    if (!isRequest(message, botId, config)) return;
-    const { text, imageUrl } = readRequest(message, botId);
-    return handle({
-      ...identity(message), content: text, imageUrl, createdTimestamp: message.createdTimestamp,
+    if (!message.guildId || !config.channels.has(message.channelId) || !message.author) return;
+    const direct = isRequest(message, botId, config);
+    if (!direct && !handle.observe) return;
+    const chat = identity(message);
+    if (message.system || message.webhookId || message.author.bot ||
+        (config.users && !config.users.has(message.author.id))) {
+      return handle.clear?.(chat.roomId);
+    }
+    const normalized = {
+      ...chat, createdTimestamp: message.createdTimestamp,
       author: { id: message.author.id, username: message.author.username },
       reference: message.reference && { messageId: message.reference.messageId },
       canRead: () => Boolean(message.member?.permissionsIn(message.channel).has(PermissionFlagsBits.ReadMessageHistory)),
+      canManage: () => Boolean(message.member?.permissionsIn(message.channel).has(PermissionFlagsBits.ManageChannels)),
       readChannel: config.channelContext ? () => readChannelContext(message, config) : undefined,
       async reply({ board, ...payload }) {
         if (board) payload.components = planButtons();
@@ -87,6 +94,19 @@ function discordHandler(config, handle) {
           isGone: error => error?.code === 10008 || error?.code === 10003,
         };
       },
+    };
+    if (direct) {
+      const { text, imageUrl } = readRequest(message, botId);
+      return handle({ ...normalized, content: text, imageUrl });
+    }
+    return handle.observe({
+      ...normalized,
+      async readText() {
+        const item = await message.channel.messages.fetch({ message: message.id, cache: false, force: true });
+        if (item?.id !== message.id || item.author?.id !== message.author.id || item.channelId !== message.channelId ||
+            item.editedTimestamp || item.system || item.webhookId || item.mentions?.users.has(botId)) return null;
+        return item.content;
+      },
     });
   }
 
@@ -94,6 +114,7 @@ function discordHandler(config, handle) {
     if (!handle.rsvp || !interaction.isButton() || !interaction.inGuild() ||
         !config.channels.has(interaction.channelId) ||
         interaction.message.author?.id !== interaction.client.user.id) return;
+    handle.clear?.(identity(interaction).roomId);
     const code = interaction.customId.match(/^kirara:plan:(join|maybe|leave)$/)?.[1];
     if (!code) return;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });

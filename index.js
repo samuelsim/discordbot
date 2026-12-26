@@ -7,8 +7,9 @@ const { TelegramState } = require('./src/telegram-state');
 const { createDiscord } = require('./src/adapters/discord');
 const { OpenAI } = require('openai');
 const { ConfigError, loadConfig } = require('./src/config');
-const { availableModels, createAssistant, summarize } = require('./src/openai');
+const { availableModels, createAssistant, createParticipant, summarize } = require('./src/openai');
 const { createKirara } = require('./src/core');
+const { createParticipation } = require('./src/participation');
 const { GroupPlans } = require('./src/plans');
 const { ChannelMemory } = require('./src/memory');
 const { limitNotice, reportError } = require('./src/errors');
@@ -89,6 +90,8 @@ async function main() {
       service.plans = new GroupPlans(service.memory.db, Date.now, flush);
       state?.flush();
       service.handle = createKirara({
+        participation: service.settings.channelContext
+          ? createParticipation({ decide: createParticipant(openai, config.prompt, usage) }) : undefined,
         generate, memory: service.memory, plans: service.plans, allowedUsers: adapter.allowedUsers,
       });
     }
