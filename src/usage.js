@@ -71,6 +71,7 @@ function measure(response) {
   else if (!valid(usage?.input_tokens) || !valid(usage?.output_tokens) || ordinary < 0 ||
       (valid(details?.cache_write_tokens) && writes !== m.writes30 + m.writes12)) m.missingUsage = 1;
   else {
+    if (!valid(details?.cached_tokens) || (!split && !valid(details?.cache_write_tokens))) m.missingUsage = 1;
     const long = m.inputTokens > 272_000;
     cost += (ordinary * 8 + m.reads * 0.4 + m.writes30 * 10 + m.writes12 * 20) * (long ? 2 : 1);
     cost += m.outputTokens * (long ? 60 : 40); // Already includes reasoning.
@@ -135,6 +136,8 @@ class UsageLedger {
     const kinds = KINDS.map(k => k + ' ' + sum('calls', current.filter(r => r.kind === k)));
     const models = [...new Set(current.flatMap(r => [r.model, r.imageModel]).filter(Boolean))];
     const total = sum('nanoUSD');
+    const chat = current.filter(r => r.kind === 'chat');
+    const n = sum('calls', chat);
     const percent = (100 * total / 1e9 / REFERENCE_USD).toFixed(2);
     const lines = [
       'Kirara API usage for ' + month + ' through ' + today + ' UTC',
@@ -145,6 +148,8 @@ class UsageLedger {
       'Tools  ' + sum('searches') + ' billable searches, images generated ' + sum('images'),
       'Image tool tokens  ' + sum('toolInput') + ' input including ' + sum('toolReads') + ' cached, ' + sum('toolOutput') + ' output',
       'Estimated monthly spend so far  ' + dollars(total) + ' (' + percent + '% of an illustrative $' + REFERENCE_USD + ')',
+      'Estimated average per initial chat response  ' + (n ? dollars(sum('nanoUSD', chat) / n) : 'no data yet'),
+      'Estimated summary costs  ' + dollars(sum('nanoUSD', current.filter(r => r.kind === 'summary'))),
       '30-day run rate  ' + (days ? dollars(sum('nanoUSD', recent) * 30 / days) +
         ' based on ' + days + ' UTC calendar ' + (days === 1 ? 'day' : 'days') : 'no data yet'),
       'Local estimates in USD. Check OpenAI billing for actual charges, limits and credits.',

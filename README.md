@@ -135,9 +135,9 @@ Kirara filters out messages over 30 days old, bot messages, webhooks, system mes
 
 ## API usage report
 
-Run `.\Kirara.cmd usage` to see UTC month-to-date totals, estimated costs, and a 30-day projection based on recorded days. It starts at installation. `.runtime/usage.sqlite` holds daily counts by model and request type without message text, IDs, prompts or response data. Memory batches and context requests count separately. Reasoning is already part of output tokens.
+Run `.\Kirara.cmd usage` to see UTC month-to-date totals, estimated costs, and a 30-day projection based on recorded days. It starts at installation. `.runtime/usage.sqlite` holds daily counts by model and request type without message text, IDs, prompts or response data. The chat average includes only initial chat responses. Memory batches and context requests count separately. Reasoning is already part of output tokens.
 
-Estimates use [standard API pricing](https://developers.openai.com/api/docs/pricing) for GPT-6.3 Astra and GPT-Image-2.6 Sunburst. Missing tool usage and unknown prices make the estimate partial. Interrupted streams may never return usage. The $200 comparison is illustrative. The report cannot see your credit grant, billing cycle, account balance or spending elsewhere. It never blocks a request.
+Estimates use [standard API pricing](https://developers.openai.com/api/docs/pricing) for GPT-6.3 Astra and GPT-Image-2.6 Sunburst. Missing cache or tool details and unknown prices make the estimate partial. Interrupted streams may never return usage. The $200 comparison is illustrative. The report cannot see your credit grant, billing cycle, account balance or spending elsewhere. It never blocks a request.
 
 ## OpenAI access and costs
 

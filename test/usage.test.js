@@ -100,3 +100,13 @@ test('persists one content-free row per daily grouping and applies long context 
   assert.match(usage.report(), /\$9\.0704/);
   assert.throws(() => usage.record('private', sample), /Unknown/);
 });
+
+test('marks missing cache details partial and keeps summary costs out of the chat average', t => {
+  const usage = ledger(t);
+  usage.record('chat', response);
+  usage.record('summary', { ...response, usage: { input_tokens: 1000, output_tokens: 1000 } });
+  const report = usage.report();
+  assert.match(report, /average per initial chat response +\$0\.1996/);
+  assert.match(report, /summary costs +\$0\.0480/);
+  assert.match(report, /Partial estimate/);
+});
