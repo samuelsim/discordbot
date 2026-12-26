@@ -1,7 +1,7 @@
 'use strict';
 
 const { once } = require('node:events');
-const { Client, Events, GatewayIntentBits, PermissionFlagsBits, ApplicationFlags, Partials } = require('discord.js');
+const { Client, Events, GatewayIntentBits, PermissionFlagsBits, ApplicationFlags, Partials, MessageFlags } = require('discord.js');
 const { ConfigError } = require('../config');
 const { reportError } = require('../errors');
 const { RETENTION } = require('../memory');
@@ -47,10 +47,25 @@ async function readChannelContext(message, config) {
   return result;
 }
 
+const rsvpOptions = new Map([
+  ['join', ['Going', 'join the plan', 3]],
+  ['maybe', ['Maybe', 'maybe for the plan', 2]],
+  ['leave', ['Count me out', 'leave the plan', 2]],
+]);
+
+function planButtons() {
+  return [{ type: 1, components: [...rsvpOptions].map(([action, [label, , style]]) =>
+    ({ type: 2, label, style, custom_id: 'kirara:plan:' + action })) }];
+}
+
 function identity(message) {
   const { id, channelId, guildId, client } = message;
   // This is also the key in pre-adapter databases. Keep old Discord rows usable.
-  return { id, channelId, roomId: [client.user.id, guildId, channelId].join('/'), platform: 'discord' };
+  return { id, channelId, roomId: [client.user.id, guildId, channelId].join('/'), platform: 'discord',
+    editBoard: (boardId, content, interactive) => message.channel.messages.edit(boardId, {
+      content, components: interactive ? planButtons() : [],
+    }),
+  };
 }
 
 function discordHandler(config, handle) {
@@ -64,7 +79,8 @@ function discordHandler(config, handle) {
       reference: message.reference && { messageId: message.reference.messageId },
       canRead: () => Boolean(message.member?.permissionsIn(message.channel).has(PermissionFlagsBits.ReadMessageHistory)),
       readChannel: config.channelContext ? () => readChannelContext(message, config) : undefined,
-      async reply(payload) {
+      async reply({ board, ...payload }) {
+        if (board) payload.components = planButtons();
         const sent = await message.reply(payload);
         return {
           id: sent.id, edit: update => sent.edit(update),
@@ -74,6 +90,25 @@ function discordHandler(config, handle) {
     });
   }
 
+  receive.button = async interaction => {
+    if (!handle.rsvp || !interaction.isButton() || !interaction.inGuild() ||
+        !config.channels.has(interaction.channelId) ||
+        interaction.message.author?.id !== interaction.client.user.id) return;
+    const code = interaction.customId.match(/^kirara:plan:(join|maybe|leave)$/)?.[1];
+    if (!code) return;
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const canRead = () => Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ReadMessageHistory));
+    const user = interaction.user;
+    if (!canRead() || user.bot || (config.users && !config.users.has(user.id))) {
+      return interaction.editReply('You don’t have access to this plan.');
+    }
+    const done = await handle.rsvp({
+      ...identity(interaction), canRead,
+      author: { id: user.id, username: user.username },
+      reference: { messageId: interaction.message.id }, content: rsvpOptions.get(code)[1],
+    });
+    await interaction.editReply(done ? 'RSVP updated.' : 'I couldn’t update that board. Ask me to show the plan.');
+  };
   receive.remove = message => {
     if (config.channels.has(message.channelId)) handle.remove(identity(message));
   };
@@ -139,6 +174,9 @@ function createDiscord(config) {
     },
     start(handle) {
       const receive = discordHandler(config, handle);
+      bot.on(Events.InteractionCreate, interaction => {
+        receive.button(interaction).catch(error => reportError('Plan button failed', error));
+      });
       bot.on(Events.MessageDelete, receive.remove);
       bot.on(Events.MessageBulkDelete, messages => messages.forEach(receive.remove));
       bot.on(Events.MessageUpdate, receive.edited);

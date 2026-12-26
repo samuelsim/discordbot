@@ -324,3 +324,18 @@ test('usage tracking counts each API response once and never interrupts delivery
   assert.equal(reply.text, 'OK');
   assert.deepEqual(record.mock.calls.map(c => c.arguments[0]), ['chat', 'context']);
 });
+
+test('plan tool only proposes supported actions in rooms with plan access', async () => {
+  const { client, posts } = fakeAPI(['gpt-6.3-astra'], ['start', 'confirm'].map(action => [{
+    type: 'response.completed', response: { status: 'completed', output: [{
+      type: 'function_call', name: 'group_plan', arguments: JSON.stringify({ action, details: 'Tea' }),
+    }] },
+  }]));
+  const generate = createAssistant(client, 'Kirara');
+  const ask = { userId: '1', input: [], onProgress() {}, allowPlans: true };
+  assert.deepEqual((await generate(ask)).planRequest, { action: 'start', details: 'Tea' });
+  assert.deepEqual((await generate(ask)).planRequest, { action: 'clarify' });
+  assert.equal(posts[0].body.tools.find(t => t.name === 'group_plan').strict, true);
+  await generate({ userId: '1', input: [] });
+  assert.ok(!posts[2].body.tools.some(t => t.name === 'group_plan'));
+});

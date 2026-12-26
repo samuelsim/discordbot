@@ -7,6 +7,7 @@ const { OpenAI } = require('openai');
 const { ConfigError, loadConfig } = require('./src/config');
 const { availableModels, createAssistant, summarize } = require('./src/openai');
 const { createKirara } = require('./src/core');
+const { GroupPlans } = require('./src/plans');
 const { ChannelMemory } = require('./src/memory');
 const { limitNotice, reportError } = require('./src/errors');
 
@@ -53,13 +54,15 @@ async function main() {
     try { usage = new UsageLedger(usagePath); }
     catch (error) { reportError('Local usage reporting unavailable', error); }
     const memory = new ChannelMemory(join(runtime, 'memory.sqlite'), turns => summarize(openai, turns, usage));
+    const plans = new GroupPlans(memory.db);
     const handle = createKirara({
-      generate: createAssistant(openai, config.prompt, usage), memory, allowedUsers: adapter.allowedUsers,
+      generate: createAssistant(openai, config.prompt, usage), memory, plans, allowedUsers: adapter.allowedUsers,
     });
     adapter.start(handle);
     for (const signal of ['SIGINT', 'SIGTERM']) {
       process.once(signal, () => {
         handle.stop();
+        plans.close();
         memory.close();
         usage?.close();
         adapter.stop().catch(error => reportError('Shutdown failed', error));

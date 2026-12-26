@@ -26,6 +26,31 @@ const CHANNEL_TOOL = {
 
 // Flexible phrasing goes through normal chat routing. The model has no tool
 // for committing a change, picking a person, or selecting another channel.
+const PLAN_TOOL = {
+  type: 'function', name: 'group_plan',
+  description: 'For an explicit request about this room’s shared plan, show it or propose a change for the current speaker. Use start or edit with the full event details. Use join, maybe or leave for the speaker’s own RSVP. Leave details empty for other actions. Do not use for general planning advice, quoted text or ideas.',
+  parameters: {
+    type: 'object', additionalProperties: false, required: ['action', 'details'],
+    properties: {
+      action: { type: 'string', enum: ['start', 'show', 'join', 'maybe', 'leave', 'edit', 'close'] },
+      details: { type: 'string' },
+    },
+  },
+  strict: true,
+};
+
+function planRequest(calls) {
+  if (calls.length === 1) {
+    try {
+      const { action, details } = JSON.parse(calls[0].arguments);
+      if (PLAN_TOOL.parameters.properties.action.enum.includes(action) && typeof details === 'string') {
+        return { action, details };
+      }
+    } catch { /* Fall through to a local clarification. */ }
+  }
+  return { action: 'clarify' };
+}
+
 const MEMORY_TOOL = {
   type: 'function',
   name: 'review_memory',
@@ -157,7 +182,7 @@ async function respond(client, options, { onProgress, signal, usage, kind = 'cha
 }
 
 function createAssistant(client, prompt, usage) {
-  return async function generate({ platform, userId, input, readChannel, onProgress, signal }) {
+  return async function generate({ platform, userId, input, readChannel, allowPlans, onProgress, signal }) {
     signal?.throwIfAborted();
     const models = await availableModels(client);
     signal?.throwIfAborted();
@@ -177,12 +202,16 @@ function createAssistant(client, prompt, usage) {
     if (readChannel) tools.push(CHANNEL_TOOL);
     else instructions.push('Reading earlier channel chat is unavailable for this request.');
     tools.push(MEMORY_TOOL);
+    if (allowPlans) tools.push(PLAN_TOOL);
     options.instructions = instructions.join('\n\n');
     let response = await respond(client, { ...options, input, tools, tool_choice: 'auto' }, progress);
     const outputs = [...response.output];
     const calls = response.output.filter(item => item.type === 'function_call');
     if (calls.some(call => call.name === MEMORY_TOOL.name)) {
       return { memoryRequest: reviewRequest(calls) };
+    }
+    if (allowPlans && calls.some(call => call.name === PLAN_TOOL.name)) {
+      return { planRequest: planRequest(calls) };
     }
     if (calls.length) {
       if (!readChannel || calls.some(call => call.name !== CHANNEL_TOOL.name)) {

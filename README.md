@@ -54,6 +54,12 @@ Say `@Kirara cancel this request` or `@Kirara stop generating` in the same chann
 
 Kirara uses [OpenAI streaming events](https://developers.openai.com/api/docs/guides/streaming-responses) for the activity labels. She keeps drafts, search queries and intermediate reasoning out of Discord. Progress updates require no separate model calls.
 
+## Group plans
+
+Mention Kirara with “start a plan for dinner on Friday at 7”. The organizer starts on the going list. Discord members can use the **Going**, **Maybe** and **Count me out** buttons or mention her with “count me in”, “mark me as maybe” or “count me out”. The original board updates in place. Anyone with access can ask “show the plan”. Only the organizer can say “edit the plan to dinner on Saturday at 7” or “close the plan”.
+
+These direct requests work offline from OpenAI. If Kirara interprets other wording using the model, she asks for “confirm plan” or “cancel plan” within two minutes before a change. A plan holds its details, organizer and RSVPs locally for up to 30 days from creation. There is one plan per room. Closing it clears the roster. A Discord deletion of the original question or the board while online can also end it. Previously posted chat messages may still be visible.
+
 ## Channel memory
 
 Each configured channel or thread has its own shared memory. Kirara handles these requests locally, even when the API spending limit is reached. She may use OpenAI to interpret other wording.

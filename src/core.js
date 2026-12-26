@@ -4,13 +4,15 @@ const { THINKING, HELP, conversation } = require('./conversation');
 const { FAILURE, limitNotice, reportError } = require('./errors');
 const { createMemoryControls } = require('./memory-controls');
 const { withProgress } = require('./progress');
+const { createPlanControls } = require('./plan-controls');
 const { deliver } = require('./delivery');
 
 const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?:generating|working on (?:this|it)))[.!]?$/i;
 
 // Each adapter supplies authorized, normalized requests. Its event IDs must
 // be stable and unique across rooms, including after a process restart.
-function createKirara({ generate, memory, allowedUsers }) {
+function createKirara({ generate, memory, allowedUsers, plans }) {
+  const planner = plans && createPlanControls(plans);
   const active = new Map();
   const controls = createMemoryControls(memory, active);
 
@@ -31,6 +33,7 @@ function createKirara({ generate, memory, allowedUsers }) {
       }
       return message.reply({ content: 'I don’t have a pending request from you here, nya~' });
     }
+    if (planner && await planner.request(message)) return;
     if (active.has(author.id)) return;
     if (!request.text && !request.imageUrl) return message.reply({ content: HELP });
 
@@ -48,6 +51,7 @@ function createKirara({ generate, memory, allowedUsers }) {
       const history = canRead() ? memory.recall(message, request.text, allowedUsers) : [];
       current.historyIds = history.map(row => row.questionId);
       const args = { platform: message.platform, userId: author.id, input: conversation(history, message, request) };
+      if (planner && canRead()) args.allowPlans = true;
       if (canRead() && message.readChannel) {
         args.readChannel = async () => {
           if (signal.aborted || !canRead()) throw new Error('Channel context unavailable');
@@ -59,6 +63,12 @@ function createKirara({ generate, memory, allowedUsers }) {
       const result = await withProgress(pending, current, generate, args);
       signal.throwIfAborted();
       current.delivering = true;
+      if (result.planRequest && plans) {
+        const reply = plans.request(message, request.text, canRead, result.planRequest);
+        await pending.edit({ content: reply.text });
+        reply.sent?.(pending.id);
+        return;
+      }
       if (result.memoryRequest) {
         const reply = controls.request(message, request.text, canRead, result.memoryRequest);
         await pending.edit({ content: reply.text });
@@ -87,7 +97,9 @@ function createKirara({ generate, memory, allowedUsers }) {
     }
   }
 
+  handle.rsvp = planner?.rsvp;
   handle.remove = message => {
+    planner?.remove(message);
     controls.remove(message);
     for (const current of active.values()) {
       if (current.questionId === message.id) current.cancel();
