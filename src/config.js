@@ -21,11 +21,7 @@ function parseConfig(env) {
   const missing = ['OPENAI_API_KEY', 'CHANNEL_IDS'].filter(key => !env[key]?.trim());
   if (!token) missing.unshift('TOKEN');
   if (missing.length) {
-    throw new ConfigError('Set ' + missing.join(' and ') + ' in .env or the host environment.');
-  }
-  const limit = env.DAILY_REQUEST_LIMIT?.trim();
-  if (limit && (!/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
-    throw new ConfigError('DAILY_REQUEST_LIMIT must be a positive integer or empty.');
+    throw new ConfigError('Set ' + missing.join(' and ') + ' in .env or your environment.');
   }
 
   return {
@@ -33,7 +29,6 @@ function parseConfig(env) {
     apiKey: env.OPENAI_API_KEY.trim(),
     channels: parseIds(env.CHANNEL_IDS, 'CHANNEL_IDS'),
     users: env.ALLOWED_USER_IDS?.trim() ? parseIds(env.ALLOWED_USER_IDS, 'ALLOWED_USER_IDS') : null,
-    dailyLimit: limit ? Number(limit) : Infinity,
   };
 }
 

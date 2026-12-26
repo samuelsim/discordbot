@@ -2,6 +2,8 @@
 
 const { createHash } = require('node:crypto');
 
+const { ModelUnavailable } = require('./errors');
+
 // Only use stable, general-purpose aliases. Ignore dated snapshots, previews,
 // specialized models and other tiers even if they were released more recently.
 function newest(models, pattern, minMajor, minMinor) {
@@ -22,7 +24,7 @@ function newest(models, pattern, minMajor, minMinor) {
   return best;
 }
 
-async function availableModels(client) {
+async function discoverModels(client) {
   const { data } = await client.models.list({ timeout: 20_000 });
   return {
     chat: newest(data, /^gpt-(\d+)(?:\.(\d+))?-astra$/, 6, 3),
@@ -30,7 +32,27 @@ async function availableModels(client) {
   };
 }
 
-class ModelUnavailable extends Error {}
+// Share concurrent requests only. Always check again for the next generation.
+const lookups = new WeakMap();
+function availableModels(client) {
+  if (!lookups.has(client)) {
+    lookups.set(client, discoverModels(client).finally(() => lookups.delete(client)));
+  }
+  return lookups.get(client);
+}
+
+async function respond(client, options) {
+  const response = await client.responses.create({
+    ...options, reasoning: { effort: 'max' }, store: false,
+  });
+  if (response.status !== 'completed') {
+    const error = new Error('Incomplete OpenAI response');
+    error.code = response.error?.code;
+    error.type = response.error?.type;
+    throw error;
+  }
+  return response;
+}
 
 function createAssistant(client, prompt) {
   return async function generate({ userId, input, imagePrompt }) {
@@ -54,15 +76,7 @@ function createAssistant(client, prompt) {
     }
 
     if (!models.chat) throw new ModelUnavailable('No compatible Astra model is available.');
-    const response = await client.responses.create({
-      model: models.chat,
-      reasoning: { effort: 'max' },
-      instructions: prompt,
-      input,
-      safety_identifier,
-      store: false,
-    });
-    if (response.status !== 'completed') throw new Error('Incomplete response');
+    const response = await respond(client, { model: models.chat, instructions: prompt, input, safety_identifier });
     const refusal = response.output.find(item => item.type === 'message')
       ?.content.find(part => part.type === 'refusal')?.refusal;
     const text = response.output_text.trim() || refusal;

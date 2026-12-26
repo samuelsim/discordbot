@@ -5,7 +5,8 @@ const { Client, Events, GatewayIntentBits, PermissionFlagsBits } = require('disc
 const { OpenAI } = require('openai');
 const { ConfigError, loadConfig } = require('./src/config');
 const { availableModels, createAssistant } = require('./src/openai');
-const { createHandler, reportError } = require('./src/bot');
+const { createHandler } = require('./src/bot');
+const { limitNotice, reportError } = require('./src/errors');
 
 async function checkChannels(bot, channels) {
   let usable = 0;
@@ -36,11 +37,18 @@ async function main() {
   const checkOnly = process.argv.includes('--check');
   const config = loadConfig(__dirname);
   const openai = new OpenAI({ apiKey: config.apiKey, maxRetries: 0 });
-  const models = await availableModels(openai);
-  if (!models.chat) throw new ConfigError('OpenAI project needs access to GPT-6.3 Astra or newer.');
-  console.log('Chat model: ' + models.chat + ' (max reasoning)');
-  if (models.image) console.log('Image model: ' + models.image + ' (max quality)');
-  else console.warn('Images unavailable. Check access to GPT-Image-2.6 Sunburst or newer.');
+  let models;
+  try {
+    models = await availableModels(openai);
+    if (!models.chat) throw new ConfigError('OpenAI project needs access to GPT-6.3 Astra or newer.');
+    console.log('Chat model: ' + models.chat + ' (max reasoning)');
+    if (models.image) console.log('Image model: ' + models.image + ' (max quality)');
+    else console.warn('Images unavailable. Check access to GPT-Image-2.6 Sunburst or newer.');
+  } catch (error) {
+    if (!limitNotice(error)) throw error;
+    // Keep local memory commands and clear quota notices available during a limit.
+    reportError('Model check unavailable. ' + limitNotice(error), error);
+  }
 
   // Discord includes message content for direct mentions and the bot's own messages.
   const bot = new Client({
@@ -59,7 +67,7 @@ async function main() {
     ]);
     const usable = await checkChannels(bot, config.channels);
     if (checkOnly) {
-      if (usable < config.channels.size || !models.image) process.exitCode = 1;
+      if (usable < config.channels.size || !models?.image) process.exitCode = 1;
       console.log('Connection check finished. No messages or generations sent.');
       await bot.destroy();
       return;

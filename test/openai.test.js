@@ -90,3 +90,13 @@ test('handles refusals while rejecting incomplete results', async () => {
   response.status = 'incomplete';
   await assert.rejects(generate({ userId: '123', input: [] }), /Incomplete/);
 });
+
+test('concurrent model discovery shares one lookup and recovers immediately after rejection', async () => {
+  const client = { models: { list: test.mock.fn(async () => { throw new Error('offline'); }) } };
+  const first = availableModels(client);
+  assert.equal(first, availableModels(client));
+  await assert.rejects(first, /offline/);
+  assert.equal(client.models.list.mock.callCount(), 1);
+  client.models.list = async () => ({ data: [{ id: 'gpt-7-astra' }] });
+  assert.equal((await availableModels(client)).chat, 'gpt-7-astra');
+});

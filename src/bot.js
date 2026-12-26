@@ -1,18 +1,7 @@
 'use strict';
 
-const { THINKING, FAILURE, HELP, LIMIT, isRequest, readRequest, conversation } = require('./conversation');
-const { ModelUnavailable } = require('./openai');
-
-function reportError(stage, error) {
-  // SDK error messages can contain keys, signed URLs or request bodies.
-  const codes = ['TokenInvalid', 'ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'invalid_api_key',
-    'insufficient_quota', 'credit_balance_exhausted', 'model_not_found', 'rate_limit_exceeded', 'invalid_image_url'];
-  const info = [];
-  if (Number.isInteger(error.status)) info.push('HTTP ' + error.status);
-  if (codes.includes(error.code) || Number.isInteger(error.code)) info.push(error.code);
-  if (error instanceof ModelUnavailable) info.push(error.message);
-  console.error([new Date().toISOString(), stage, ...info].join(' '));
-}
+const { THINKING, HELP, isRequest, readRequest, conversation } = require('./conversation');
+const { FAILURE, limitNotice, reportError } = require('./errors');
 
 function splitReply(text) {
   const parts = [];
@@ -44,8 +33,6 @@ async function deliver(pending, { text, image }) {
 function createHandler(config, generate) {
   const speakers = new Map();
   const busy = new Set();
-  let day;
-  let count = 0;
 
   return async function handle(message) {
     const botId = message.client.user.id;
@@ -56,15 +43,8 @@ function createHandler(config, generate) {
     if (!request.text && !request.imageUrl && !request.imagePrompt) {
       return message.reply({ content: HELP });
     }
-    const today = new Date().toISOString().slice(0, 10);
-    if (today !== day) {
-      day = today;
-      count = 0;
-    }
-    if (count >= config.dailyLimit) return message.reply({ content: LIMIT });
 
     busy.add(author.id);
-    count++;
     let pending;
     try {
       pending = await message.reply({ content: THINKING[Math.floor(Math.random() * THINKING.length)] });
@@ -87,11 +67,11 @@ function createHandler(config, generate) {
       }
     } catch (error) {
       reportError('Request failed', error);
-      if (pending) await pending.edit({ content: FAILURE });
+      if (pending) await pending.edit({ content: limitNotice(error) ?? FAILURE });
     } finally {
       busy.delete(author.id);
     }
   };
 }
 
-module.exports = { createHandler, reportError, splitReply };
+module.exports = { createHandler, splitReply };

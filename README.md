@@ -29,7 +29,6 @@ Stop and restart Kirara after changing settings or the prompt. Run only one copy
 | `OPENAI_API_KEY` | [OpenAI API key](https://platform.openai.com/api-keys) with access to model listing, Responses and image generation. |
 | `CHANNEL_IDS` | Comma-separated Discord channel IDs. Enable Developer Mode in Discord to copy IDs. Each thread needs its own ID. |
 | `ALLOWED_USER_IDS` | Optional comma-separated Discord user IDs. Leave blank to allow everyone in the selected channels. |
-| `DAILY_REQUEST_LIMIT` | Optional positive integer for the whole bot. Includes failed attempts and resets at midnight UTC or on restart. Leave blank for unlimited requests. |
 
 You can also run `npm test`, `npm run check` or `npm start` from a terminal. The last command runs Kirara in the foreground until you press Ctrl+C.
 
@@ -39,12 +38,14 @@ You can also run `npm test`, `npm run check` or `npm start` from a terminal. The
 - Attach a PNG, JPEG or WebP image to a mention to ask about it.
 - Type `@Kirara $image$ a cat in a spacesuit` to generate a picture. The original `$dall-e$` command also works.
 
-Kirara ignores DMs, other bots and messages that don't mention her. She handles one request at a time per user.
+Kirara replies only to mentions from people in configured server channels. She handles one request at a time per user.
 
-## Conversation context and API costs
+For each chat request, Kirara includes relevant exchanges from the previous ten channel messages, the first supported image per turn and up to 50 recent speaker names. The speaker list is held in memory.
 
-People in the same channel share conversation context. For chat, Kirara sends OpenAI the current request, relevant exchanges from the previous ten messages, the first supported image per turn and up to 50 recent speaker names from that channel. Speaker names are kept in memory. The Responses API uses `store: false`. Image generation sends the prompt without chat history. A hashed Discord user ID accompanies requests.
+## OpenAI access and costs
 
-Kirara checks the [available models](https://developers.openai.com/api/reference/resources/models/methods/list) at startup and before each generation. She uses the latest stable numbered Astra version from GPT-6.3 onward with maximum reasoning, and the latest stable Sunburst version from GPT-Image-2.6 onward with maximum image quality. Dated snapshots and specialist variants are skipped. A change in model family names or effort levels may require updating `src/openai.js`. Chat works without image access.
+Kirara checks [available models](https://developers.openai.com/api/reference/resources/models/methods/list) at startup and before each generation. Concurrent requests share a lookup. Kirara chooses the latest stable numbered Astra model from GPT-6.3 onward at maximum reasoning and the latest stable Sunburst model from GPT-Image-2.6 onward at maximum quality. Dated snapshots and specialist variants are skipped. If the model family names or supported settings change, update `src/openai.js`. Chat still works without image access.
 
-OpenAI API usage can incur charges even when running on your own PC. Maximum effort can increase usage and response time. The daily request limit counts requests regardless of cost. Check [API usage](https://platform.openai.com/usage) to track spending.
+Local hosting still uses the OpenAI API. Check [API usage](https://platform.openai.com/usage) and the [pricing page](https://developers.openai.com/api/docs/pricing) for costs. Kirara relies on the limits configured in OpenAI. If the key, project or organization hits its monthly spending limit, Kirara explains when replies can resume. Depleted credits, other quota failures and temporary rate limits get distinct notices. Failed requests are never automatically retried. The bot stays online.
+
+The Responses API uses `store: false`. Requests for a user include a hashed Discord ID as a safety identifier. The launcher avoids logging conversation text, image URLs and keys. Keep your `.env` and `.runtime` folder private.

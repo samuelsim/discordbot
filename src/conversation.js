@@ -9,10 +9,9 @@ const THINKING = [
   'Kirara puts on her thinking cap...',
   'Kirara is performing mental gymnastics...',
 ];
-const FAILURE = 'Sorry, I couldn’t finish that request. Please try again later, nya~';
+const { FAILURE } = require('./errors');
 const HELP = 'Mention me with a question or a picture, or use $image$ followed by a description, nya~';
-const LIMIT = 'I’ve reached my daily request limit. Please try again tomorrow, nya~';
-const STATUS_MESSAGES = new Set([...THINKING, FAILURE, HELP, LIMIT]);
+const STATUS_MESSAGES = new Set([...THINKING, FAILURE, HELP]);
 
 function isRequest(message, botId, config) {
   return Boolean(message.guildId && !message.author.bot && !message.webhookId &&
@@ -57,4 +56,4 @@ function conversation(history, message, request, botId, config, speakers) {
   return input;
 }
 
-module.exports = { THINKING, FAILURE, HELP, LIMIT, isRequest, readRequest, conversation };
+module.exports = { THINKING, HELP, isRequest, readRequest, conversation };

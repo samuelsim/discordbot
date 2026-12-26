@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const { Collection } = require('discord.js');
 const { parseConfig } = require('../src/config');
 const { createHandler, splitReply } = require('../src/bot');
-const { THINKING, FAILURE, HELP, LIMIT } = require('../src/conversation');
+const { THINKING, HELP } = require('../src/conversation');
+const { FAILURE } = require('../src/errors');
 
 const channelId = '1234567890123456789';
 const bot = { id: '99', username: 'Kitty', bot: true };
@@ -46,7 +47,6 @@ test('keeps IDs exact in both old and new config files and rejects an unsafe con
   assert.deepEqual([...parseConfig({ ...env, CHANNEL_IDS: ids.join(', ') }).channels], ids);
   assert.throws(() => parseConfig({ ...env, TOKEN: '' }), /TOKEN/);
   assert.throws(() => parseConfig({ ...env, CHANNEL_IDS: '*' }), /CHANNEL_IDS/);
-  assert.throws(() => parseConfig({ ...env, DAILY_REQUEST_LIMIT: '-1' }), /DAILY_REQUEST_LIMIT/);
 });
 
 test('ignores DMs, channel substrings, bots, webhooks, other users and non-mentions', async () => {
@@ -120,16 +120,16 @@ test('bare mentions, non-image uploads and empty image commands cost nothing', a
   assert.equal(generate.mock.callCount(), 0);
 });
 
-test('limits simultaneous requests per user and enforces an optional daily cap', async () => {
+test('ignores simultaneous requests by one user and unlocks after success', async () => {
   const generate = test.mock.fn(async () => ({ text: 'Hello' }));
-  const handle = createHandler({ ...config, dailyLimit: 1 }, generate);
+  const handle = createHandler(config, generate);
   const second = message();
   await Promise.all([handle(message()), handle(second)]);
   assert.equal(second.replies.length, 0);
   const third = message();
   await handle(third);
-  assert.deepEqual(third.replies, [{ content: LIMIT }]);
-  assert.equal(generate.mock.callCount(), 1);
+  assert.equal(third.edits[0].content, 'Hello');
+  assert.equal(generate.mock.callCount(), 2);
 });
 
 test('splits without dropping characters or splitting a surrogate pair and sends parts in order', async () => {
@@ -153,13 +153,35 @@ test('attaches very long answers instead of flooding a channel', async () => {
 test('replaces the pending message on error, hides secrets and unlocks the user', async t => {
   const log = t.mock.method(console, 'error', () => {});
   const fail = new Error('sensitive information');
-  fail.status = 429;
+  fail.status = 500;
   const handle = createHandler(config, async () => { throw fail; });
   for (let i = 0; i < 2; i++) {
     const msg = message();
     await handle(msg);
     assert.deepEqual(msg.edits, [{ content: FAILURE }]);
   }
-  assert.match(log.mock.calls[0].arguments[0], /429/);
+  assert.match(log.mock.calls[0].arguments[0], /500/);
   assert.doesNotMatch(log.mock.calls[0].arguments[0], /sensitive information/);
+});
+
+test('monthly spending, credits, generic quota and throttling get distinct safe notices', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  for (const [code, expected] of [
+    ['api_key_spend_limit_exceeded', /monthly API spending limit/],
+    ['project_spend_limit_exceeded', /monthly API spending limit/],
+    ['organization_spend_limit_exceeded', /monthly API spending limit/],
+    ['credit_balance_exhausted', /out of API credits/],
+    ['insufficient_quota', /API quota/],
+    ['rate_limit_exceeded', /too many requests/],
+  ]) {
+    const generate = test.mock.fn(async () => {
+      throw Object.assign(new Error('private details'), { status: 429, code, type: 'insufficient_quota' });
+    });
+    const msg = message({ content: '<@99> Draw an owl' });
+    await createHandler(config, generate)(msg);
+    assert.equal(generate.mock.callCount(), 1);
+    assert.match(msg.edits[0].content, expected);
+    assert.doesNotMatch(msg.edits[0].content, /private details|\$200/);
+  }
+  assert.doesNotMatch(JSON.stringify(log.mock.calls), /private details/);
 });
