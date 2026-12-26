@@ -118,14 +118,61 @@ test('deletions during compaction stay deleted, including when recalled by reply
   const saving = memory.save(message('last'), 'a-last', 'Last question', 'Last answer');
   memory.forget(message('next', sam));
   memory.remove(message('a1'));
+  assert.equal(memory.forgetSelected(message('next'), ['q3']), 1);
   pending.resolve(Array(BATCH).fill('Peppermint'));
   await saving;
   memory.remove(message('q2'));
   const ask = { ...message('next', sam), reference: { messageId: 'a-secret' } };
   const rows = memory.recall(ask, 'peppermint');
-  assert.equal(rows.length, firstBatch - 3);
-  assert.ok(rows.every(row => !['secret', 'q1', 'q2'].includes(row.questionId)));
-  assert.equal(rows[0].questionId, 'q3');
+  assert.equal(rows.length, firstBatch - 4);
+  assert.ok(rows.every(row => !['secret', 'q1', 'q2', 'q3'].includes(row.questionId)));
+  assert.equal(rows[0].questionId, 'q4');
+});
+
+test('own selects matching notes, questions and answers by topic or reply ID, newest first', async t => {
+  const memory = openMemory(t, async rows => rows.map((_, i) => i ? '' : 'Enjoys café–racer bikes.'));
+  await fill(memory);
+  const ask = message('next');
+  await memory.save(message('bike'), 'reply', 'What should I try?', 'A CAFÉ racer!');
+  await memory.save(message('coffee'), 'cup', 'My café preferences', 'Coffee.');
+  await memory.save(message('elsewhere', alex, 'games'), 'away', 'Café racer', 'Yes');
+  await memory.save(message('namesake', { ...sam, username: alex.username }), 'other', 'Café racer', 'Yes');
+  const ids = opts => memory.own(ask, opts).map(row => row.questionId);
+  const query = 'What did I say about my Cafe\u0301 racer?';
+  assert.deepEqual(ids({ query }), ['bike', 'q1']);
+  assert.deepEqual(ids({ query, limit: 1 }), ['bike']);
+  assert.deepEqual(ids({ limit: 2 }), ['coffee', 'bike']);
+  assert.deepEqual(ids({ targetId: 'a1' }), ['q1']);
+  assert.deepEqual(ids({ targetId: 'bike', query }), ['bike']);
+  assert.deepEqual(ids({ targetId: 'other' }), []);
+  assert.deepEqual(ids({ targetId: 'away' }), []);
+  assert.deepEqual(ids({ query: '.*' }), []);
+  assert.deepEqual(ids({ query: 'my messages' }), []);
+  assert.deepEqual(ids({ limit: 0 }), []);
+});
+
+test('selective forgetting checks ownership and channel, invalidates both indexes and counts only live turns', async t => {
+  let now = start;
+  const memory = openMemory(t, async rows => rows.map((_, i) => i ? '' : 'Marzipan'), () => now);
+  await fill(memory);
+  const ask = message('next');
+  await memory.save(message('other', sam), 'reply', 'Different person', 'Yes');
+  await memory.save(message('away', alex, 'games'), 'away-answer', 'Other room', 'Yes');
+  assert.equal(memory.recall(ask, 'marzipan').length, RECENT + 2);
+  assert.equal(memory.forgetSelected(ask, []), 0);
+  assert.equal(memory.forgetSelected(ask, ['other', 'away', 'missing', 'a1']), 0);
+  assert.equal(memory.own(ask).length, RECENT + 1);
+  assert.equal(memory.forgetSelected(ask, ['q1', 'q1', 'q9', 'other', 'away']), 2);
+  assert.equal(memory.forgetSelected(ask, ['q1', 'q9']), 0);
+  assert.deepEqual(memory.recall(ask, 'marzipan').filter(row => ['q1', 'q9'].includes(row.questionId)), []);
+  assert.equal(memory.db.prepare("SELECT count(*) AS n FROM search WHERE search MATCH 'marzipan'").get().n, 0);
+  assert.equal(memory.forget(ask), RECENT - 1);
+  assert.equal(memory.forget(ask), 0);
+  assert.equal(memory.own(message('next', sam)).length, 1);
+  assert.equal(memory.own(message('next', alex, 'games')).length, 1);
+  now += month;
+  assert.equal(memory.forgetSelected(message('next', sam), ['other']), 0);
+  assert.deepEqual(memory.own(message('next', alex, 'games')), []);
 });
 
 test('a failed summary falls back to short question excerpts without retrying or logging content', async t => {

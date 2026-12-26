@@ -18,6 +18,16 @@ function searchQuery(text) {
     .slice(0, 16).map(word => '"' + word.replaceAll('"', '""') + '"').join(' OR ');
 }
 
+// Topic selection can lead to deletion. Require whole subject words, rather
+// than matching every exchange containing a word like "my" or "about".
+const filler = new Set(('a an the my me i you your our we us all any about on of in for to and ' +
+  'is was are were what that this did do have had has said say told tell remember forget please ' +
+  'memory memories messages conversations exchanges discussion talked').split(' '));
+
+function topicWords(text) {
+  return words(text.normalize('NFKC').replace(/['’]s\b/giu, '').replace(/\p{P}+/gu, ' '));
+}
+
 function roomOf(message) {
   return [message.client.user.id, message.guildId, message.channelId].join('/');
 }
@@ -162,10 +172,51 @@ class ChannelMemory {
     }
   }
 
-  forget(message) {
+  own(message, { targetId, query, limit } = {}) {
+    this.purge();
+    if (limit != null && (!Number.isSafeInteger(limit) || limit <= 0)) return [];
+    const terms = query ? [...new Set(topicWords(query).filter(term => !filler.has(term)))] : [];
+    if (query && !terms.length) return [];
+    const args = [roomOf(message), message.author.id];
+    let sql = 'SELECT * FROM turns WHERE room = ? AND userId = ?';
+    if (targetId != null) {
+      sql += ' AND (questionId = ? OR answerId = ?)';
+      args.push(targetId, targetId);
+    }
+    const rows = [];
+    for (const row of this.db.prepare(sql + ' ORDER BY created DESC, id DESC').iterate(...args)) {
+      if (terms.length) {
+        const tokens = new Set(topicWords(row.question + ' ' + (row.answer ?? '')));
+        if (!terms.every(term => tokens.has(term))) continue;
+      }
+      rows.push(row);
+      if (rows.length === limit) break;
+    }
+    return rows;
+  }
+
+  forgetSelected(message, questionIds) {
+    this.purge();
+    if (!Array.isArray(questionIds) && !(questionIds instanceof Set)) return 0;
+    const ids = [...questionIds].filter(id => typeof id === 'string' && id);
+    if (!ids.length) return 0;
     const room = roomOf(message);
-    this.db.prepare('DELETE FROM turns WHERE room = ? AND userId = ?').run(room, message.author.id);
-    this.recent.delete(room);
+    // A single statement keeps the FTS deletion trigger in the same transaction
+    // and avoids SQLite's bound-parameter limit for large selections.
+    const result = this.db.prepare(`
+      DELETE FROM turns WHERE room = ? AND userId = ?
+      AND questionId IN (SELECT value FROM json_each(?))
+    `).run(room, message.author.id, JSON.stringify(ids));
+    if (result.changes) this.recent.delete(room);
+    return result.changes;
+  }
+
+  forget(message) {
+    this.purge();
+    const room = roomOf(message);
+    const result = this.db.prepare('DELETE FROM turns WHERE room = ? AND userId = ?').run(room, message.author.id);
+    if (result.changes) this.recent.delete(room);
+    return result.changes;
   }
 
   remove(message) {
