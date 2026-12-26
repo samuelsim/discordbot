@@ -185,3 +185,9 @@ test('monthly spending, credits, generic quota and throttling get distinct safe 
   }
   assert.doesNotMatch(JSON.stringify(log.mock.calls), /private details/);
 });
+
+test('preserves a citation across a Discord split', () => {
+  const link = '[example.org](<https://example.org/some/path>)';
+  const parts = splitReply('a'.repeat(1980) + link);
+  assert.equal(parts[1], link);
+});

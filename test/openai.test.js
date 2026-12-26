@@ -49,7 +49,10 @@ test('uses Responses with max reasoning and discovers an upgrade without a resta
   const { body } = posts[0];
   assert.equal(body.model, 'gpt-6.3-astra');
   assert.deepEqual(body.reasoning, { effort: 'max' });
-  assert.equal(body.instructions, 'Kirara');
+  assert.match(body.instructions, /^Kirara/);
+  assert.equal(body.tools[0].type, 'web_search');
+  assert.equal(body.tool_choice, 'auto');
+  assert.equal(body.max_tool_calls, undefined);
   assert.deepEqual(body.input, input);
   assert.equal(body.store, false);
   assert.match(body.safety_identifier, /^[a-f0-9]{64}$/);
@@ -89,6 +92,36 @@ test('handles refusals while rejecting incomplete results', async () => {
   assert.deepEqual(await generate({ userId: '123', input: [] }), { text: 'Sorry.' });
   response.status = 'incomplete';
   await assert.rejects(generate({ userId: '123', input: [] }), /Incomplete/);
+});
+
+test('renders clickable sources from each output part, preserving emoji, claims and punctuation', async () => {
+  const { client } = fakeAPI(['gpt-6.3-astra']);
+  const url = 'https://www.example.org/a(b)';
+  const marker = '([example.org](' + url + '))';
+  const citation = { type: 'url_citation', start_index: 3, end_index: marker.length + 3, url };
+  client.responses.create = async () => ({
+    status: 'completed', output: [
+      { type: 'web_search_call', status: 'completed' },
+      { type: 'message', phase: 'commentary', content: [{ type: 'output_text', text: 'intermediate' }] },
+      { type: 'message', content: [
+        { type: 'output_text', text: '😺猫 ' + marker + '.', annotations: [citation] },
+        { type: 'output_text', text: 'XYZ', annotations: [{ ...citation, start_index: 0, end_index: 3 }] },
+        { type: 'output_text', text: 'More [1]', annotations: [{ ...citation, url: 'javascript:unsafe', start_index: 5, end_index: 8 }] },
+      ] },
+    ],
+  });
+  const result = await createAssistant(client, 'Kirara')({ userId: '1', input: [] });
+  const link = '[example.org](<https://www.example.org/a%28b%29>)';
+  assert.equal(result.text, '😺猫 ' + link + '.\nXYZ ' + link + '\nMore');
+});
+
+test('preserves punctuation after a UTF-16 citation following an emoji', () => {
+  const { responseText } = require('../src/citations');
+  const url = 'https://example.org/abc';
+  const text = '😺 Result ([A](' + url + ')).';
+  const annotations = [{ type: 'url_citation', start_index: text.indexOf('('), end_index: text.length - 1, url }];
+  const output = [{ type: 'message', content: [{ type: 'output_text', text, annotations }] }];
+  assert.equal(responseText({ output }), '😺 Result [example.org](<https://example.org/abc>).');
 });
 
 test('concurrent model discovery shares one lookup and recovers immediately after rejection', async () => {

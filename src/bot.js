@@ -9,6 +9,12 @@ function splitReply(text) {
     let end = text.lastIndexOf('\n', 1999) + 1;
     if (end < 1000) end = text.lastIndexOf(' ', 1999) + 1;
     if (end < 1000) end = /[\uD800-\uDBFF]/.test(text[1999]) ? 1999 : 2000;
+    // Keep clickable source links intact across Discord's 2,000-character boundary.
+    for (const link of text.matchAll(/\[[^\]\n]{1,256}\]\(<?https?:\/\/[^\s)]+\)/g)) {
+      if (link.index >= end) break;
+      if (link.index + link[0].length > end) end = link.index;
+    }
+    if (!end) return []; // An oversized link needs the Markdown attachment.
     parts.push(text.slice(0, end));
     text = text.slice(end);
   }

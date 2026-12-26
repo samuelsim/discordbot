@@ -37,6 +37,7 @@ You can also run `npm test`, `npm run check` or `npm start` from a terminal. The
 - Mention Kirara with a question, such as `@Kirara What causes an eclipse?`
 - Attach a PNG, JPEG or WebP image to a mention to ask about it.
 - Type `@Kirara $image$ a cat in a spacesuit` to generate a picture. The original `$dall-e$` command also works.
+- Ask a question that needs current information, such as `@Kirara What changed in the latest Node.js release?` Kirara can use [web search](https://developers.openai.com/api/docs/guides/tools-web-search) and include clickable sources.
 
 Kirara replies only to mentions from people in configured server channels. She handles one request at a time per user.
 
