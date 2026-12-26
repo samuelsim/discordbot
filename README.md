@@ -69,6 +69,8 @@ Say `@Kirara cancel this request` or `@Kirara stop generating` in the same chann
 
 Kirara uses [OpenAI streaming events](https://developers.openai.com/api/docs/guides/streaming-responses) for the activity labels. She keeps drafts, search queries and intermediate reasoning out of Discord. Progress updates require no separate model calls.
 
+For a picture based on a conversation, try “make a meme about our dinner debate”. Kirara can draw on recent permitted context and is instructed to avoid names, direct quotations and private details. Review the result before sharing it elsewhere. Ask for caption ideas for a text response. She can pick up recurring jokes and adapt her tone from available exchanges without rewriting her personality file.
+
 ## Optional proactive replies on Discord
 
 Proactive replies are disabled by default in every room. With on-demand message access available, a moderator with Manage Channels can mention Kirara with “enable proactive replies”. Each participant must separately mention her with “opt in to proactive replies”. Use “proactive status” or “opt out of proactive replies” for yourself. A moderator can say “disable proactive replies”. Disabling or restarting clears enrollment.

@@ -366,3 +366,20 @@ test('voluntary participation can remain silent and cannot use tools or access m
   assert.equal(body.store, false);
   assert.equal(record.mock.calls[0].arguments[0], 'proactive');
 });
+
+test('a contextual meme can use the image tool after a channel read with web and other actions disabled', async t => {
+  const final = output => [{ type: 'response.completed', response: { status: 'completed', output } }];
+  const { client, posts } = fakeAPI(['gpt-6.3-astra', 'gpt-image-2.6-sunburst'], [
+    final([{ type: 'function_call', name: 'read_channel_context', call_id: 'read' }]),
+    final([{ type: 'image_generation_call', status: 'completed', result: Buffer.from('meme').toString('base64') }]),
+  ]);
+  const generate = createAssistant(client, 'Kirara');
+  const result = await generate({
+    userId: 'one', platform: 'test', input: [{ role: 'user', content: 'Make a meme about this chat' }],
+    readChannel: async () => [{ author: 'Jo', text: 'Another delay!' }], onProgress() {},
+  });
+  assert.deepEqual(posts[1].body.tools.map(t => t.type), ['image_generation']);
+  assert.equal(posts[1].body.tools[0].quality, 'max');
+  assert.equal(result.images[0].toString(), 'meme');
+  assert.equal(result.usedChannel, true);
+});
