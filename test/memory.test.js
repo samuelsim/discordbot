@@ -14,7 +14,7 @@ const alex = { id: 'speaker-a', username: 'Alex' };
 const sam = { id: 'speaker-b', username: 'Sam' };
 
 function message(id, author = alex, channelId = 'general') {
-  return { id, author, channelId, guildId: 'server', client: { user: { id: 'kirara' } } };
+  return { id, author, roomId: 'test/server/' + channelId };
 }
 
 function openMemory(t, summarize, now = () => start) {
@@ -111,7 +111,7 @@ test('forgetting removes only the requesting account’s turns in the current ch
   assert.equal(indexed(), 0);
   assert.deepEqual(memory.recall(ask, 'jasmine').map(row => row.userId), [sam.id]);
   assert.equal(memory.recall(message('next', alex, 'games'), '')[0].questionId, 'away');
-  assert.deepEqual(memory.recall({ ...ask, guildId: 'another-server' }, ''), []);
+  assert.deepEqual(memory.recall({ ...ask, roomId: 'test/another-server/general' }, ''), []);
 });
 
 test('deletions during compaction stay deleted, including when recalled by reply ID', async t => {

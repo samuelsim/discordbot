@@ -28,10 +28,6 @@ function topicWords(text) {
   return words(text.normalize('NFKC').replace(/['’]s\b/giu, '').replace(/\p{P}+/gu, ' '));
 }
 
-function roomOf(message) {
-  return [message.client.user.id, message.guildId, message.channelId].join('/');
-}
-
 function clip(text, length) {
   return text.length <= length ? text : text.slice(0, length - 1).toWellFormed() + '…';
 }
@@ -87,7 +83,7 @@ class ChannelMemory {
 
   recall(message, query, allowedUsers) {
     this.purge();
-    const room = roomOf(message);
+    const room = message.roomId;
     const selected = new Map();
     const add = row => {
       if (row && (!allowedUsers || allowedUsers.has(row.userId))) selected.set(row.id, row);
@@ -115,7 +111,7 @@ class ChannelMemory {
 
   async save(message, answerId, question, answer) {
     this.purge();
-    const room = roomOf(message);
+    const room = message.roomId;
     const created = message.createdTimestamp ?? this.now();
     if (created <= this.now() - RETENTION) return;
     this.db.prepare(`
@@ -140,7 +136,7 @@ class ChannelMemory {
     `).all(room, BATCH);
     let notes;
     try {
-      // Exclude Discord account and message metadata from summarization.
+      // Exclude platform account and message metadata from summarization.
       notes = await this.summarize(batch.map(({ question, answer }) => ({ question, answer })));
       if (!Array.isArray(notes) || notes.length !== batch.length ||
           !notes.every(note => typeof note === 'string')) throw new Error('Invalid summaries');
@@ -177,7 +173,7 @@ class ChannelMemory {
     if (limit != null && (!Number.isSafeInteger(limit) || limit <= 0)) return [];
     const terms = query ? [...new Set(topicWords(query).filter(term => !filler.has(term)))] : [];
     if (query && !terms.length) return [];
-    const args = [roomOf(message), message.author.id];
+    const args = [message.roomId, message.author.id];
     let sql = 'SELECT * FROM turns WHERE room = ? AND userId = ?';
     if (targetId != null) {
       sql += ' AND (questionId = ? OR answerId = ?)';
@@ -200,7 +196,7 @@ class ChannelMemory {
     if (!Array.isArray(questionIds) && !(questionIds instanceof Set)) return 0;
     const ids = [...questionIds].filter(id => typeof id === 'string' && id);
     if (!ids.length) return 0;
-    const room = roomOf(message);
+    const room = message.roomId;
     // A single statement keeps the FTS deletion trigger in the same transaction
     // and avoids SQLite's bound-parameter limit for large selections.
     const result = this.db.prepare(`
@@ -212,7 +208,7 @@ class ChannelMemory {
   }
 
   remove(message) {
-    const room = roomOf(message);
+    const room = message.roomId;
     const result = this.db.prepare('DELETE FROM turns WHERE room = ? AND (questionId = ? OR answerId = ?)')
       .run(room, message.id, message.id);
     if (result.changes) this.recent.delete(room);

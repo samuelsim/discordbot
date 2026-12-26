@@ -1,7 +1,7 @@
 'use strict';
 
 // Use the hostname from the actual target. A search result's title can contain
-// Discord markup, mentions or a misleading domain.
+// chat markup, mentions or a misleading domain.
 function sourceLink(raw) {
   if (typeof raw !== 'string') return '';
   const url = URL.parse(raw);

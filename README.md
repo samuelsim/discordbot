@@ -32,6 +32,10 @@ Stop and restart Kirara after changing settings or the prompt. Run only one copy
 
 You can also run `npm test`, `npm run check` or `npm start` from a terminal. The last command runs Kirara in the foreground until you press Ctrl+C.
 
+## How the bot fits together
+
+The launcher connects the chat adapter to `createKirara` in `src/core.js`. The adapter checks chat permissions and converts mentions, replies, attachments, edits and deletions into simple events. The core handles conversation, memory, generation, progress and cancellation without importing a platform SDK. The Discord adapter keeps existing room keys so upgrades can read your saved conversations.
+
 ## Using Kirara
 
 - Mention Kirara with a question, such as `@Kirara What causes an eclipse?`

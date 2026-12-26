@@ -17,7 +17,7 @@ function status(stage, elapsed, activity) {
   const time = seconds < 60 ? seconds + 's'
     : Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's';
   const lines = ['**' + LABELS[stage] + '** · `' + time + ' elapsed`'];
-  // Short tool calls may begin and end between two Discord edits.
+  // Short tool calls may begin and end between two chat edits.
   const tools = [];
   if (activity.has('searching') && stage !== 'searching') tools.push('Web search');
   if (activity.has('reading') && stage !== 'reading') tools.push('Channel context');
@@ -45,8 +45,8 @@ async function withProgress(pending, current, generate, args) {
     try {
       await pending.edit({ content: status(stage, Date.now() - start, activity) });
     } catch (error) {
-      if (error?.code === 10008 || error?.code === 10003) {
-        // Discord removed the placeholder or channel before the gateway event.
+      if (pending.isGone?.(error)) {
+        // The platform removed the placeholder or channel before the gateway event.
         current.deleted = true;
         current.cancel();
       } else if (!warned && !signal.aborted) {
@@ -56,7 +56,7 @@ async function withProgress(pending, current, generate, args) {
     }
   }
 
-  // Never queue up message edits behind a slow or rate-limited Discord request.
+  // Never queue up message edits behind a slow or rate-limited request.
   const timer = setInterval(() => {
     if (editing || signal.aborted) return;
     editing = refresh().finally(() => { editing = undefined; });

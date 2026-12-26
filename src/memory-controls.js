@@ -3,7 +3,8 @@
 const { parseMemoryIntent } = require('./memory-intent');
 const { reportError } = require('./errors');
 
-const POLICY = 'I remember exchanges with me for up to 30 days in this channel, nya~ Older exchanges become short notes. People here can ask about them. When needed, I can send recent ordinary chat to OpenAI for a reply without adding it to my saved memory. Ask what I remember about you, or tell me what to forget. Discord keeps its own messages.';
+const BASIC_POLICY = 'I remember exchanges with me for up to 30 days here, nya~ Older exchanges become short notes. Others here can ask about them. I only process messages addressed to me. Ask what I remember about you, or tell me what to forget.';
+const POLICY = 'I remember exchanges with me for up to 30 days in this channel, nya~ Older exchanges become short notes. People here can ask about them. When needed, I can send recent ordinary chat to OpenAI for a reply without adding it to my saved memory. Ask what I remember about you, or tell me what to forget. Forgetting here leaves the original messages in place.';
 const CLARIFY = 'I can forget your own exchanges here. Tell me a topic, reply to a message with “forget this”, or say “forget everything about me”.';
 const NO_MATCH = 'I couldn’t find a matching exchange of yours in this channel. Try a keyword you used, or reply to the original message and ask me to forget it.';
 const CANCEL = 'I’ll keep your saved exchanges as they are, nya~';
@@ -11,7 +12,7 @@ const CONFIRM = 'Mention me with “yes, forget it” within two minutes, or say
 const WINDOW = 120_000;
 
 function key(msg) {
-  return [msg.client.user.id, msg.guildId, msg.channelId, msg.author.id].join('/');
+  return [msg.roomId, msg.author.id].join('/');
 }
 
 function describe(rows) {
@@ -42,11 +43,11 @@ function createMemoryControls(memory, active) {
     const count = memory.forgetSelected(msg, ids);
     if (!count) return 'Those exchanges are no longer in my memory here, nya~';
     for (const current of active.values()) {
-      if (current.channelId === msg.channelId && current.historyIds?.some(id => ids.has(id))) {
+      if (current.roomId === msg.roomId && current.historyIds?.some(id => ids.has(id))) {
         current.cancel();
       }
     }
-    return 'I’ve forgotten ' + count + ' of your saved exchanges here, nya~ The original Discord messages are unchanged.';
+    return 'I’ve forgotten ' + count + ' of your saved exchanges here, nya~ The original messages are unchanged.';
   }
 
   function choose(msg, intent, canRead, suggested) {
@@ -63,7 +64,7 @@ function createMemoryControls(memory, active) {
         drop(id);
         return CANCEL;
       }
-      // A casual "yes" is valid only as a Discord reply to our question.
+      // A casual "yes" is valid only as a direct reply to our question.
       if ((target && target !== pending.promptId) || (!target && !/\b(?:forget|delete|erase)\b/i.test(msg.content))) {
         return CONFIRM;
       }
@@ -72,7 +73,7 @@ function createMemoryControls(memory, active) {
     }
     drop(id);
     if (!action) return null;
-    if (action === 'policy') return POLICY;
+    if (action === 'policy') return msg.readChannel ? POLICY : BASIC_POLICY;
     if (action === 'recall') {
       if (!canRead()) return 'I need you to have Read Message History in this channel before I can show past exchanges.';
       if (suggested) return 'My recap is visible in this channel. Ask “What do you remember about me?” to show it, nya~';
@@ -84,7 +85,7 @@ function createMemoryControls(memory, active) {
 
     const current = active.get(msg.author.id);
     const direct = !suggested && !/[?？]|\b(?:could|would|can|will) you\b/i.test(msg.content);
-    if (direct && current?.channelId === msg.channelId && (action === 'last' ||
+    if (direct && current?.roomId === msg.roomId && (action === 'last' ||
         (action === 'reference' && [current.questionId, current.answerId].includes(target)))) {
       current.cancel();
       return 'I cancelled that request and won’t save it, nya~';
@@ -97,7 +98,7 @@ function createMemoryControls(memory, active) {
 
     const count = ids.size + (ids.size === 1 ? ' saved exchange' : ' saved exchanges');
     const scope = action === 'all' ? 'all ' + count + ' of yours' : count + ' of yours matching that request';
-    // Reserve the selection before Discord sends the prompt. A late reply
+    // Reserve the selection before sending the prompt. A late reply
     // must not re-arm a cancelled, edited or superseded request.
     const timer = setTimeout(() => drop(id), WINDOW);
     timer.unref();

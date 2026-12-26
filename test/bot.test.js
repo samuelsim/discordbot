@@ -4,7 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Collection } = require('discord.js');
 const { parseConfig } = require('../src/config');
-const { createHandler, splitReply } = require('../src/bot');
+const { createKirara } = require('../src/core');
+const { discordHandler } = require('../src/adapters/discord');
+const { splitReply } = require('../src/delivery');
 const { HELP } = require('../src/conversation');
 const { FAILURE } = require('../src/errors');
 const { ChannelMemory, RETENTION } = require('../src/memory');
@@ -23,7 +25,7 @@ test.beforeEach(t => {
 });
 
 function handler(generate, settings = config) {
-  return createHandler(settings, generate, memory);
+  return discordHandler(settings, createKirara({ generate, memory, allowedUsers: settings.users }));
 }
 
 test('accepts DISCORD_TOKEN on its own and gives it precedence over TOKEN', () => {
@@ -37,7 +39,7 @@ function message(overrides = {}) {
   const fetches = [];
   const history = new Collection();
   return {
-    id: '10', channelId, guildId: 'server', client: { user: bot },
+    id: '10', channelId, get roomId() { return '99/server/' + this.channelId; }, guildId: 'server', client: { user: bot },
     author: { id: '1', username: 'Alex', bot: false },
     member: { permissionsIn: () => ({ has: () => true }) },
     mentions: { users: new Collection([[bot.id, bot]]) }, content: '<@99> Hello',
@@ -62,7 +64,7 @@ test('keeps IDs exact in both old and new config files and rejects an unsafe con
 
 test('ignores DMs, channel substrings, bots, webhooks, other users and non-mentions', async () => {
   const generate = test.mock.fn();
-  const handle = createHandler({ ...config, users: new Set(['1']) }, generate);
+  const handle = handler(generate, { ...config, users: new Set(['1']) });
   for (const overrides of [
     { guildId: null }, { channelId: channelId.slice(1) }, { author: bot }, { webhookId: '123' },
     { author: { id: '2' } }, { mentions: { users: new Set() } },

@@ -1,6 +1,5 @@
 'use strict';
 
-const { RETENTION } = require('./memory');
 const THINKING = [
   'Kirara is pondering hard...',
   'Kirara is contemplating deeply...',
@@ -10,26 +9,6 @@ const THINKING = [
   'Kirara is performing mental gymnastics...',
 ];
 const HELP = 'Mention me with a question, attach a picture, or ask me to draw something. I remember up to 30 days. You can ask “What do you remember about me?” or tell me what to forget, nya~';
-
-function isRequest(message, botId, config) {
-  return Boolean(message.guildId && !message.author.bot && !message.webhookId &&
-    !message.system && config.channels.has(message.channelId) &&
-    (!config.users || config.users.has(message.author.id)) && message.mentions.users.has(botId));
-}
-
-function plainText(message, botId) {
-  return message.content.replace(/<@!?(\d+)>/g, (_, id) => {
-    if (id === botId) return '';
-    return '@' + (message.mentions.users.get(id)?.username || 'user');
-  }).trim();
-}
-
-function readRequest(message, botId) {
-  const text = plainText(message, botId);
-  const image = message.attachments.find(file =>
-    /^image\/(png|jpeg|webp)$/i.test(file.contentType) && file.url.startsWith('https://'));
-  return { text, imageUrl: image?.url };
-}
 
 function conversation(history, message, request) {
   // Request-local labels keep namesakes distinct without sending account IDs.
@@ -68,25 +47,4 @@ function conversation(history, message, request) {
   return input;
 }
 
-// Only the requesting channel is reachable. The model cannot choose a channel,
-// a user or a message ID. Ordinary chat is never written to the memory database.
-async function readChannelContext(message, config) {
-  const botId = message.client.user.id;
-  const messages = await message.channel.messages.fetch({ before: message.id, limit: 50, cache: false });
-  const target = message.reference?.messageId;
-  const cutoff = Date.now() - RETENTION;
-  const result = [];
-  for (const item of [...messages.values()].reverse()) {
-    if (item.guildId !== message.guildId || item.channelId !== message.channelId ||
-        item.createdTimestamp <= cutoff || item.author.bot || item.webhookId || item.system ||
-        item.mentions.users.has(botId) || !item.content?.trim() ||
-        (config.users && !config.users.has(item.author.id))) continue;
-    result.push({
-      author: item.author.username, text: plainText(item, botId),
-      ...(item.id === target ? { repliedTo: true } : {}),
-    });
-  }
-  return result;
-}
-
-module.exports = { THINKING, HELP, isRequest, readRequest, conversation, readChannelContext };
+module.exports = { THINKING, HELP, conversation };
