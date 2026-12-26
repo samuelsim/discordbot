@@ -33,12 +33,14 @@ function clip(text, length) {
 }
 
 class ChannelMemory {
-  constructor(path, summarize, now = Date.now) {
+  constructor(path, summarize, now = Date.now, flush = () => {}) {
     this.now = now;
     this.summarize = summarize;
     this.recent = new Map();
     this.summarizing = new Set();
-    this.db = new DatabaseSync(path);
+    this.ownsDb = !(path instanceof DatabaseSync);
+    this.db = this.ownsDb ? new DatabaseSync(path) : path;
+    this.flush = flush;
     this.db.exec(`
       PRAGMA auto_vacuum = FULL;
       PRAGMA secure_delete = ON;
@@ -68,7 +70,7 @@ class ChannelMemory {
 
   purge() {
     const expired = this.db.prepare('DELETE FROM turns WHERE created <= ?').run(this.now() - RETENTION);
-    if (expired.changes) this.recent.clear();
+    if (expired.changes) { this.recent.clear(); this.flush(); }
   }
 
   history(room) {
@@ -120,10 +122,11 @@ class ChannelMemory {
     `).run(room, created, message.author.id, message.author.username, message.id, answerId ?? null,
       message.reference?.messageId ?? null, clip(question, 4000), clip(answer, 8000));
     this.recent.delete(room);
+    this.flush();
     if (this.summarizing.has(room)) return;
     this.summarizing.add(room);
     try {
-      while (this.history(room).length >= RECENT + BATCH) await this.compact(room);
+      while (!this.closed && this.history(room).length >= RECENT + BATCH) await this.compact(room);
     } finally {
       this.summarizing.delete(room);
     }
@@ -146,6 +149,7 @@ class ChannelMemory {
       notes = batch.map(row => row.question);
     }
 
+    if (this.closed) return;
     const update = this.db.prepare(`
       UPDATE turns SET question = ?, answer = NULL WHERE questionId = ? AND answer IS NOT NULL RETURNING id, username
     `);
@@ -166,6 +170,7 @@ class ChannelMemory {
       this.db.exec('ROLLBACK');
       throw error;
     }
+    this.flush();
   }
 
   own(message, { targetId, query, limit } = {}) {
@@ -203,7 +208,7 @@ class ChannelMemory {
       DELETE FROM turns WHERE room = ? AND userId = ?
       AND questionId IN (SELECT value FROM json_each(?))
     `).run(room, message.author.id, JSON.stringify(ids));
-    if (result.changes) this.recent.delete(room);
+    if (result.changes) { this.recent.delete(room); this.flush(); }
     return result.changes;
   }
 
@@ -211,12 +216,13 @@ class ChannelMemory {
     const room = message.roomId;
     const result = this.db.prepare('DELETE FROM turns WHERE room = ? AND (questionId = ? OR answerId = ?)')
       .run(room, message.id, message.id);
-    if (result.changes) this.recent.delete(room);
+    if (result.changes) { this.recent.delete(room); this.flush(); }
   }
 
   close() {
+    this.closed = true;
     clearInterval(this.timer);
-    this.db.close();
+    if (this.ownsDb) this.db.close();
   }
 }
 

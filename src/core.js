@@ -4,6 +4,7 @@ const { THINKING, HELP, conversation } = require('./conversation');
 const { FAILURE, limitNotice, reportError } = require('./errors');
 const { createMemoryControls } = require('./memory-controls');
 const { withProgress } = require('./progress');
+const { isPlanRequest } = require('./plans');
 const { createPlanControls } = require('./plan-controls');
 const { deliver } = require('./delivery');
 
@@ -14,9 +15,11 @@ const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?
 function createKirara({ generate, memory, allowedUsers, plans }) {
   const planner = plans && createPlanControls(plans);
   const active = new Map();
+  let stopped = false;
   const controls = createMemoryControls(memory, active);
 
   async function handle(message) {
+    if (stopped || (message.authorized && !message.authorized())) return;
     const { author, canRead } = message;
     const request = { text: message.content, imageUrl: message.imageUrl };
     const local = controls.request(message, request.text, canRead);
@@ -33,7 +36,7 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
       }
       return message.reply({ content: 'I don’t have a pending request from you here, nya~' });
     }
-    if (planner && await planner.request(message)) return;
+    if (planner && isPlanRequest(request.text)) return planner.request(message);
     if (active.has(author.id)) return;
     if (!request.text && !request.imageUrl) return message.reply({ content: HELP });
 
@@ -48,8 +51,9 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
     try {
       pending = await message.reply({ content: THINKING[Math.floor(Math.random() * THINKING.length)] });
       current.answerId = pending.id;
+      signal.throwIfAborted();
       const history = canRead() ? memory.recall(message, request.text, allowedUsers) : [];
-      current.historyIds = history.map(row => row.questionId);
+      current.historyIds = history.flatMap(row => [row.questionId, row.answerId]).filter(Boolean);
       const args = { platform: message.platform, userId: author.id, input: conversation(history, message, request) };
       if (planner && canRead()) args.allowPlans = true;
       if (canRead() && message.readChannel) {
@@ -97,12 +101,19 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
     }
   }
 
+  handle.revoke = message => {
+    const job = active.get(message.author.id);
+    if (job?.roomId === message.roomId) job.cancel();
+    controls.revoke(message);
+    planner?.revoke(message);
+  };
   handle.rsvp = planner?.rsvp;
   handle.remove = message => {
     planner?.remove(message);
+    if (stopped) return;
     controls.remove(message);
     for (const current of active.values()) {
-      if (current.questionId === message.id) current.cancel();
+      if (current.questionId === message.id || current.historyIds?.includes(message.id)) current.cancel();
       if (current.answerId === message.id) {
         current.deleted = true;
         current.cancel();
@@ -118,6 +129,8 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
     handle.remove(message);
   };
   handle.stop = () => {
+    stopped = true;
+    planner?.stop();
     for (const job of active.values()) job.cancel();
   };
   return handle;

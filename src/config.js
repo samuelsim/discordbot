@@ -16,20 +16,41 @@ function parseIds(value, name) {
   return new Set(ids);
 }
 
-function parseConfig(env) {
-  const token = env.DISCORD_TOKEN?.trim() || env.TOKEN?.trim();
-  const missing = ['OPENAI_API_KEY', 'CHANNEL_IDS'].filter(key => !env[key]?.trim());
-  if (!token) missing.unshift('TOKEN');
-  if (missing.length) {
-    throw new ConfigError('Set ' + missing.join(' and ') + ' in .env or your environment.');
+function telegramIds(value, groups) {
+  const ids = value.split(',').map(id => id.trim());
+  const pattern = groups ? /^-[1-9]\d*$/ : /^[1-9]\d*$/;
+  if (ids.some(id => !pattern.test(id) || !Number.isSafeInteger(Number(id)))) {
+    throw new ConfigError(groups ? 'Specify negative numeric TELEGRAM_CHAT_IDS.' : 'Specify numeric TELEGRAM_USER_IDS.');
   }
+  return new Set(ids);
+}
 
-  return {
-    token,
-    apiKey: env.OPENAI_API_KEY.trim(),
-    channels: parseIds(env.CHANNEL_IDS, 'CHANNEL_IDS'),
-    users: env.ALLOWED_USER_IDS?.trim() ? parseIds(env.ALLOWED_USER_IDS, 'ALLOWED_USER_IDS') : null,
-  };
+function parseConfig(env) {
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  if (!apiKey) throw new ConfigError('Set OPENAI_API_KEY.');
+  const token = env.DISCORD_TOKEN?.trim() || env.TOKEN?.trim();
+  const telegramToken = env.TELEGRAM_BOT_TOKEN?.trim();
+  const config = { apiKey };
+  if (token || env.CHANNEL_IDS?.trim() || !telegramToken) {
+    if (!token || !env.CHANNEL_IDS?.trim()) throw new ConfigError('Set TOKEN and CHANNEL_IDS for Discord.');
+    config.discord = {
+      token, channels: parseIds(env.CHANNEL_IDS, 'CHANNEL_IDS'),
+      users: env.ALLOWED_USER_IDS?.trim() ? parseIds(env.ALLOWED_USER_IDS, 'ALLOWED_USER_IDS') : null,
+    };
+  }
+  if (telegramToken) {
+    const storageKey = env.TELEGRAM_STORAGE_KEY?.trim();
+    if (!/^\d+:[\w-]+$/.test(telegramToken) || !env.TELEGRAM_CHAT_IDS?.trim() ||
+        !storageKey || Buffer.from(storageKey, 'base64').length !== 32 ||
+        Buffer.from(storageKey, 'base64').toString('base64') !== storageKey) {
+      throw new ConfigError('Check TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_IDS and TELEGRAM_STORAGE_KEY.');
+    }
+    config.telegram = {
+      token: telegramToken, storageKey, channels: telegramIds(env.TELEGRAM_CHAT_IDS, true),
+      users: env.TELEGRAM_USER_IDS?.trim() ? telegramIds(env.TELEGRAM_USER_IDS, false) : null,
+    };
+  }
+  return config;
 }
 
 function loadConfig(root) {

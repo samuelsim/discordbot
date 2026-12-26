@@ -113,7 +113,8 @@ function discordHandler(config, handle) {
     if (config.channels.has(message.channelId)) handle.remove(identity(message));
   };
   receive.edited = (before, after) => {
-    if (!config.channels.has(after.channelId) || !after.editedTimestamp || before.content === after.content) return;
+    if (!config.channels.has(after.channelId) || !after.editedTimestamp) return;
+    if (before.content === after.content && before.attachments?.equals?.(after.attachments) !== false) return;
     if ((after.author?.id ?? before.author?.id) === after.client.user.id) return;
     handle.edited(identity(after));
   };

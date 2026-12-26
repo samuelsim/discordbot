@@ -123,6 +123,11 @@ function createMemoryControls(memory, active) {
         return { text: 'I couldn’t complete that memory request. Please ask the bot owner for help.' };
       }
     },
+    revoke(msg) {
+      drop(key(msg));
+      const ids = new Set(memory.own(msg).map(row => row.questionId));
+      if (ids.size) erase(msg, ids);
+    },
     remove(msg) {
       for (const [id, proposal] of proposals) {
         if (proposal.sourceId === msg.id || proposal.promptId === msg.id) drop(id);

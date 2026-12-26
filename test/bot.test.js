@@ -3,7 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Collection } = require('discord.js');
-const { parseConfig } = require('../src/config');
+const { parseConfig: parseSettings } = require('../src/config');
+const parseConfig = env => parseSettings(env).discord;
 const { createKirara } = require('../src/core');
 const { discordHandler } = require('../src/adapters/discord');
 const { splitReply } = require('../src/delivery');

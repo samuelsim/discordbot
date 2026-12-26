@@ -48,7 +48,8 @@ function board(plan) {
 }
 
 class GroupPlans {
-  constructor(filename, now = Date.now) {
+  constructor(filename, now = Date.now, flush = () => {}) {
+    this.flush = flush;
     this.ownsDb = !(filename instanceof DatabaseSync);
     this.db = this.ownsDb ? new DatabaseSync(filename) : filename;
     this.now = now;
@@ -64,7 +65,7 @@ class GroupPlans {
 
   purge() {
     const now = this.now();
-    this.db.prepare('DELETE FROM plans_rooms WHERE expires <= ?').run(now);
+    if (this.db.prepare('DELETE FROM plans_rooms WHERE expires <= ?').run(now).changes) this.flush();
     for (const [key, proposal] of this.pending) {
       if (proposal.expires <= now) this.pending.delete(key);
     }
@@ -79,6 +80,7 @@ class GroupPlans {
   write(room, plan) {
     this.db.prepare('INSERT OR REPLACE INTO plans_rooms VALUES (?, ?, ?)')
       .run(room, plan.expires, JSON.stringify(plan));
+    this.flush();
   }
 
   publish(room, plan) {
@@ -98,6 +100,7 @@ class GroupPlans {
 
   end(room, plan) {
     this.db.prepare('DELETE FROM plans_rooms WHERE room = ?').run(room);
+    this.flush();
     for (const [key, pending] of this.pending) {
       if (pending.room === room) this.pending.delete(key);
     }
@@ -200,4 +203,4 @@ class GroupPlans {
   }
 }
 
-module.exports = { GroupPlans };
+module.exports = { GroupPlans, isPlanRequest: text => Boolean(parse(text)) };

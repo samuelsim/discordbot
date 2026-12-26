@@ -1,6 +1,6 @@
 # Kirara
 
-Kirara is a Discord bot that runs on your PC. Mention her in a configured server channel to chat, ask about an attachment or generate an image. Edit `initialization-prompt.txt` to change her personality.
+Kirara runs on your PC and supports Discord, Telegram or both. Mention her in a configured server channel to chat, ask about an attachment or generate an image. Edit `initialization-prompt.txt` to change her personality.
 
 ## Running Kirara on Windows
 
@@ -21,7 +21,7 @@ Stop and restart Kirara after changing settings or the prompt. Run only one copy
 
 1. Install [Node.js](https://nodejs.org/) 24.17 or newer. Open PowerShell in the project folder and run `npm.cmd ci --ignore-scripts`.
 2. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and invite it to your server. Give it **View Channel**, **Read Message History**, **Send Messages** and **Attach Files** in the channels you want to use. Threads also need **Send Messages in Threads**.
-3. If you don't already have a `.env` file, copy `.env.example` to `.env`. Fill in the required settings below. Keep `.env` private.
+3. If you don't already have a `.env` file, copy `.env.example` to `.env`. Set the OpenAI key and configure the platforms you use. Keep `.env` private.
 4. Run `.\Kirara.cmd check` and confirm all expected channels are usable. Then run `.\Kirara.cmd start`.
 
 | Setting | Value |
@@ -37,6 +37,21 @@ You can also run `npm test`, `npm run check` or `npm start` from a terminal. The
 
 The launcher connects the chat adapter to `createKirara` in `src/core.js`. The adapter checks chat permissions and converts mentions, replies, attachments, edits and deletions into simple events. The core handles conversation, memory, generation, progress and cancellation without importing a platform SDK. The Discord adapter keeps existing room keys so upgrades can read your saved conversations.
 
+## Optional Telegram groups
+
+Telegram stays off while `TELEGRAM_BOT_TOKEN` is blank. Use Node.js 24.24 or newer for encrypted storage. A Telegram-only setup can omit Discord settings. Only run one instance per Telegram bot and storage file.
+
+1. Create a bot with [BotFather](https://t.me/BotFather). Keep group privacy enabled, invite the bot as a regular member and allow it to send text and documents. Use a dedicated bot with no webhook.
+2. In `.env`, set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_IDS` (comma-separated negative group IDs). Optionally restrict users with `TELEGRAM_USER_IDS` (positive numeric IDs). For a private supergroup [message link](https://core.telegram.org/api/links#message-links) containing `t.me/c/N/`, its [Bot API group ID](https://core.telegram.org/api/bots/ids) is `-(1000000000000 + N)`.
+3. Generate 32 random bytes with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. Save the result in `TELEGRAM_STORAGE_KEY` in `.env` and keep it private, separate from the encrypted file. Losing this key makes saved Telegram data inaccessible.
+4. Review the [Telegram developer terms](https://telegram.org/tos/bot-developers) and provide your users with an accessible privacy policy through BotFather covering the data use below, the operator and how to contact you. Run `.\Kirara.cmd check`, then restart. [Long polling](https://core.telegram.org/bots/api#getupdates) works from your PC without a public server.
+
+Use `/ask@YourBotName hello` or reply to the bot. The first request shows a local privacy notice. Send `/consent@YourBotName` within five minutes of the notice and repeat the request. Consent is per account and group topic. Use `/privacy@YourBotName` to review it and `/revoke@YourBotName` to withdraw and clear your local exchanges and RSVP. Revoking as organizer closes the plan. Telegram keeps its own chat history.
+
+After consent the bot sends the name, question, attached photo and relevant saved context to OpenAI for processing. People in the topic can ask about shared memory. Telegram has no ordinary chat lookup. It supports text RSVPs, image requests, web citations, status edits and cancellation. Standard messages sent while the PC is off are skipped. Telegram does not provide general deletion notifications to bots.
+
+Telegram conversations and plans expire within 30 days, subject to the same offline cleanup as Discord. Opt-ins last until revoked. The bot uses an in-memory SQLite database and writes encrypted AES-256-GCM snapshots to `.runtime/telegram.sqlite.enc`. Chat IDs, people, topics and consent stay separate from Discord. No image files are persisted.
+
 ## Using Kirara
 
 - Mention Kirara with a question, such as `@Kirara What causes an eclipse?`
@@ -44,7 +59,7 @@ The launcher connects the chat adapter to `createKirara` in `src/core.js`. The a
 - Try `@Kirara Draw a black cat in a yellow raincoat`. Kirara uses the [image generation tool](https://developers.openai.com/api/docs/guides/image-generation) when the request calls for a new picture or an edit. Attach the image again for an edit. Asking how to draw something normally gets a written answer.
 - Ask a question that needs current information, such as `@Kirara What changed in the latest Node.js release?` Kirara can use [web search](https://developers.openai.com/api/docs/guides/tools-web-search) and include clickable sources.
 
-Kirara replies only to mentions from people in configured server channels. She handles one request at a time per user.
+On Discord, Kirara replies to mentions in configured server channels. She handles one request at a time per user.
 
 ### Progress on longer requests
 

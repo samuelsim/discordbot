@@ -2,6 +2,8 @@
 
 const { mkdirSync } = require('node:fs');
 const { join } = require('node:path');
+const { createTelegram } = require('./src/adapters/telegram');
+const { TelegramState } = require('./src/telegram-state');
 const { createDiscord } = require('./src/adapters/discord');
 const { OpenAI } = require('openai');
 const { ConfigError, loadConfig } = require('./src/config');
@@ -10,7 +12,6 @@ const { createKirara } = require('./src/core');
 const { GroupPlans } = require('./src/plans');
 const { ChannelMemory } = require('./src/memory');
 const { limitNotice, reportError } = require('./src/errors');
-
 const { UsageLedger } = require('./src/usage');
 
 async function main() {
@@ -39,44 +40,71 @@ async function main() {
     reportError('Model check unavailable. ' + limitNotice(error), error);
   }
 
-  const adapter = createDiscord(config);
+  const services = [];
+  let usage;
+  let stopping = false;
+  async function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    for (const service of services) service.handle?.stop();
+    await Promise.allSettled(services.map(async service => service.adapter.stop()));
+    for (const { plans, memory, state } of services) {
+      plans?.close();
+      memory?.close();
+      state?.close();
+    }
+    usage?.close();
+  }
+
   try {
-    const { channels: usable } = await adapter.check();
+    if (!checkOnly) {
+      mkdirSync(runtime, { recursive: true });
+      try { usage = new UsageLedger(usagePath); }
+      catch (error) { reportError('Local usage reporting unavailable', error); }
+    }
+    if (config.discord) {
+      services.push({ settings: config.discord, adapter: createDiscord(config.discord) });
+    }
+    if (config.telegram) {
+      const state = checkOnly ? null : new TelegramState(join(runtime, 'telegram.sqlite.enc'), config.telegram.storageKey);
+      services.push({ settings: config.telegram, state, adapter: createTelegram(config.telegram, { consent: state }) });
+    }
+    for (const { adapter, settings } of services) {
+      const { channels } = await adapter.check();
+      if (settings === config.telegram) console.log('Usable Telegram groups: ' + channels + '/' + settings.channels.size);
+      if (checkOnly && (channels < settings.channels.size || !models?.image)) process.exitCode = 1;
+    }
     if (checkOnly) {
-      if (usable < config.channels.size || !models?.image) process.exitCode = 1;
+      await shutdown();
       console.log('Connection check finished. No messages or generations sent.');
-      await adapter.stop();
       return;
     }
 
-    mkdirSync(runtime, { recursive: true });
-    let usage;
-    try { usage = new UsageLedger(usagePath); }
-    catch (error) { reportError('Local usage reporting unavailable', error); }
-    const memory = new ChannelMemory(join(runtime, 'memory.sqlite'), turns => summarize(openai, turns, usage));
-    const plans = new GroupPlans(memory.db);
-    const handle = createKirara({
-      generate: createAssistant(openai, config.prompt, usage), memory, plans, allowedUsers: adapter.allowedUsers,
-    });
-    adapter.start(handle);
-    for (const signal of ['SIGINT', 'SIGTERM']) {
-      process.once(signal, () => {
-        handle.stop();
-        plans.close();
-        memory.close();
-        usage?.close();
-        adapter.stop().catch(error => reportError('Shutdown failed', error));
+    const generate = createAssistant(openai, config.prompt, usage);
+    for (const service of services) {
+      const { adapter, state } = service;
+      const flush = state && (() => state.flush());
+      const storage = state?.db ?? join(runtime, 'memory.sqlite');
+      service.memory = new ChannelMemory(storage, turns => summarize(openai, turns, usage), Date.now, flush);
+      service.plans = new GroupPlans(service.memory.db, Date.now, flush);
+      state?.flush();
+      service.handle = createKirara({
+        generate, memory: service.memory, plans: service.plans, allowedUsers: adapter.allowedUsers,
       });
+    }
+    for (const { adapter, handle } of services) adapter.start(handle);
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      process.once(signal, () => shutdown().catch(error => reportError('Shutdown failed', error)));
     }
     console.log('Kirara is online and listening for mentions.');
   } catch (error) {
-    await adapter.stop();
+    await shutdown();
     throw error;
   }
 }
 
 main().catch(error => {
   if (error instanceof ConfigError) console.error(error.message);
-  else reportError('Startup failed. Check the OpenAI and Discord credentials and connectivity.', error);
+  else reportError('Startup failed. Check the configured accounts and connectivity.', error);
   process.exitCode = 1;
 });
