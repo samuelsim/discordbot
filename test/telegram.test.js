@@ -62,7 +62,8 @@ function fixture(t, { granted = true, users = null, overrides = {}, onMessage } 
     await settled();
   }
   const sent = name => calls.filter(c => c.method === name).map(c => c.body);
-  return { adapter, handle, start, calls, feed, update, sent, consent };
+  return { adapter, handle, start, calls, feed, update, sent, consent,
+    rejectPoll: result => poll.resolve(Response.json({ ok: false, ...result })) };
 }
 
 test('Telegram check verifies group access without messaging, consuming updates or replacing webhooks', async t => {
@@ -130,6 +131,100 @@ test('privacy notice, consent and revocation are isolated by account and topic',
   assert.equal(handle.revoke.mock.calls[0].arguments[0].roomId, 'telegram:42:-800:61');
   await feed(update(ask + 'after withdrawal', topic));
   assert.equal(handle.mock.callCount(), 1);
+});
+
+test('a former participant can still withdraw without regaining access', async t => {
+  const users = new Set(['10']);
+  const { start, update, feed, sent, handle, consent } = fixture(t, { users, granted: false });
+  await start();
+  await feed(update('/privacy@KiraraBot'));
+  await feed(update('/consent@KiraraBot'));
+  await feed(update(ask + 'before'));
+  const msg = handle.mock.calls[0].arguments[0];
+  assert.equal(msg.authorized(), true);
+  users.clear();
+  assert.equal(msg.authorized(), false);
+  const withdraw = t.mock.fn((request, cleanup) => {
+    assert.equal(request.authorized(), false);
+    cleanup();
+    consent.revoke(request);
+  });
+  consent.withdraw = withdraw;
+  await feed(update(ask + 'blocked'), update('/revoke@KiraraBot', { forward_origin: {} }),
+    update('/revoke@KiraraBot', { chat: { ...group, id: -801 } }), update('/revoke@OtherBot'));
+  assert.equal(handle.mock.callCount(), 1);
+  assert.equal(consent.has(msg), true);
+  await feed(update('/revoke@KiraraBot'));
+  assert.equal(withdraw.mock.callCount(), 1);
+  assert.equal(handle.revoke.mock.callCount(), 1);
+  assert.equal(msg.authorized(), false);
+  assert.match(sent('sendMessage').at(-1).text, /opted out/);
+});
+
+test('a failed checkpoint can be retried even after removal from the allowlist', async t => {
+  const users = new Set(['10']);
+  const { start, feed, update, consent, handle, sent } = fixture(t, { granted: false, users });
+  t.mock.method(console, 'error', () => {});
+  await start();
+  await feed(update('/privacy@KiraraBot'));
+  await feed(update('/consent@KiraraBot'));
+  users.clear();
+  consent.withdraw = (msg, cleanup) => {
+    cleanup();
+    consent.revoke(msg);
+    throw new Error('synthetic storage failure');
+  };
+  await feed(update('/revoke@KiraraBot'));
+  assert.equal(handle.revoke.mock.callCount(), 1);
+  assert.match(sent('sendMessage').at(-1).text, /retry \/revoke@KiraraBot/);
+  assert.doesNotMatch(sent('sendMessage').at(-1).text, /opted out|synthetic/);
+  consent.withdraw = (msg, cleanup) => { cleanup(); consent.revoke(msg); };
+  await feed(update('/revoke@KiraraBot'));
+  assert.equal(handle.revoke.mock.callCount(), 2);
+  assert.match(sent('sendMessage').at(-1).text, /opted out/);
+});
+
+test('bursts queue without dropping questions, and edits and withdrawals bypass the queue', async t => {
+  const gate = Promise.withResolvers();
+  const { start, update, feed, handle, sent } = fixture(t, { onMessage: () => gate.promise });
+  await start();
+  const questions = Array.from({ length: 50 }, (_, i) =>
+    update(ask + i, { from: { ...alex, id: 100 + i } }));
+  await feed(...questions);
+  assert.equal(handle.mock.callCount(), 32);
+  await feed(update(undefined, { caption: '/REVOKE@KiraraBot', from: questions[40].message.from }),
+    update('edit', { from: questions[42].message.from, message_id: questions[42].message.message_id }, true));
+  assert.equal(handle.revoke.mock.callCount(), 1);
+  assert.equal(handle.edited.mock.callCount(), 1);
+  assert.match(sent('sendMessage')[0].text, /opted out/);
+  gate.resolve();
+  await settled();
+  assert.deepEqual(handle.mock.calls.map(c => c.arguments[0].content),
+    questions.map((_, i) => i).filter(i => i !== 40 && i !== 42).map(String));
+});
+
+test('backpressure pauses polling while the queue is full and shutdown releases it', async t => {
+  const gate = Promise.withResolvers();
+  const { adapter, start, update, feed, handle, sent } = fixture(t, { onMessage: () => gate.promise });
+  await start();
+  for (let i = 0; i < 2; i++) await feed(...Array.from({ length: 50 }, () => update(ask + 'question')));
+  assert.equal(sent('getUpdates').length, 2);
+  await adapter.stop();
+  gate.resolve();
+  await settled();
+  assert.equal(handle.mock.callCount(), 32);
+});
+
+test('polling conflicts are visible without revealing the API response', async t => {
+  const { start, rejectPoll, sent } = fixture(t);
+  const log = t.mock.method(console, 'error', () => {});
+  await start();
+  rejectPoll({ error_code: 409, description: 'sensitive ' + token });
+  await settled();
+  assert.equal(sent('getUpdates').length, 1);
+  const [message] = log.mock.calls[0].arguments;
+  assert.match(message, /polling stopped.*another bot instance.*409/);
+  assert.doesNotMatch(message, /sensitive|offline_test_value/);
 });
 
 test('direct mentions and replies retain topic and reference identity, edits never regenerate', async t => {

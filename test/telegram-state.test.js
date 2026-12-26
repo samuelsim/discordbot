@@ -81,6 +81,61 @@ test('shared tables survive encrypted checkpoints with a fresh nonce for changed
   restored.db.exec('ROLLBACK');
 });
 
+test('withdrawal saves consent and shared tables in a single encrypted checkpoint', t => {
+  const { open, file } = fixture(t);
+  const state = open();
+  state.db.exec("CREATE TABLE saved (kind TEXT); INSERT INTO saved VALUES ('exchange'), ('plan')");
+  state.grant(alex);
+  state.grant(sam);
+  const before = readFileSync(file);
+  state.withdraw(alex, () => {
+    for (const kind of ['exchange', 'plan']) {
+      state.db.prepare('DELETE FROM saved WHERE kind = ?').run(kind);
+      assert.equal(state.flush(), false);
+      assert.deepEqual(readFileSync(file), before);
+    }
+  });
+  assert.equal(state.flush(), false);
+  const restored = open();
+  assert.equal(restored.has(alex), false);
+  assert.equal(restored.has(sam), true);
+  assert.deepEqual(restored.db.prepare('SELECT * FROM saved').all(), []);
+});
+
+test('failed cleanup rolls back the whole withdrawal and leaves the snapshot unchanged', t => {
+  const { open, file } = fixture(t);
+  const state = open();
+  state.db.exec("CREATE TABLE saved (kind TEXT); INSERT INTO saved VALUES ('exchange')");
+  state.grant(alex);
+  const before = readFileSync(file);
+  assert.throws(() => state.withdraw(alex, () => {
+    state.db.exec('DELETE FROM saved');
+    state.flush();
+    throw new Error('synthetic failure');
+  }), /synthetic failure/);
+  assert.throws(() => state.withdraw(alex, async () => {}), /synchronous/);
+  assert.equal(state.db.isTransaction, false);
+  assert.equal(state.has(alex), true);
+  assert.equal(state.db.prepare('SELECT kind FROM saved').get().kind, 'exchange');
+  assert.deepEqual(readFileSync(file), before);
+});
+
+test('checkpoint failure keeps consent revoked in memory and allows a later retry', t => {
+  const { open } = fixture(t);
+  const state = open();
+  state.grant(alex);
+  const flush = state.flush.bind(state);
+  const blocked = t.mock.method(state, 'flush', () => {
+    if (!state.db.isTransaction) throw new Error('storage unavailable');
+    return flush();
+  });
+  assert.throws(() => state.withdraw(alex, () => {}), /storage unavailable/);
+  blocked.mock.restore();
+  assert.equal(state.has(alex), false);
+  assert.equal(state.flush(), true);
+  assert.equal(open().has(alex), false);
+});
+
 test('invalid keys and unreadable snapshots fail closed without replacing existing data', t => {
   const { file, key, open } = fixture(t);
   const state = open();

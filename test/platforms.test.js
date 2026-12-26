@@ -64,8 +64,7 @@ test('consent withdrawal clears shared storage and stops another person repeatin
   state.grant(second);
   const task = handle(second);
   assert.match(JSON.stringify(await asked.promise), /drink tea/);
-  handle.revoke(first);
-  state.revoke(first);
+  state.withdraw(first, () => handle.revoke(first));
   answer.resolve({ text: 'Sam likes tea' });
   await task;
   assert.deepEqual(edits, ['Request cancelled.']);

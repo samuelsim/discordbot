@@ -5,6 +5,8 @@ const { reportError } = require('../errors');
 
 const API = 'https://api.telegram.org';
 const PHOTO_LIMIT = 10 * 1024 * 1024;
+const POLL_BATCH = 50;
+const MAX_ACTIVE = 32;
 const isGroup = chat => chat?.type === 'group' || chat?.type === 'supergroup';
 const topic = msg => msg.is_topic_message || msg.chat.is_forum ? msg.message_thread_id || 0 : 0;
 
@@ -55,6 +57,7 @@ function privacy(bot, granted) {
     'When you ask me, your name, request, attached photo and relevant context go to OpenAI. I can search the public web.',
     'I keep encrypted text exchanges and notes on the bot owner’s PC for up to 30 days. Others in this group topic can ask about them. I don’t read ordinary chat or store photos.',
     'If you make plans, I keep the shared plan and named RSVPs for up to 30 days. Withdrawing clears your RSVP or closes the plan you own.',
+    'Number game guesses and player names are visible here and stay in temporary game memory for up to ten minutes.',
     'I keep your opt-in linked to your account here until you revoke it. Telegram keeps its own messages.',
     granted ? '' : 'To agree, send /consent' + name + ' within five minutes, then repeat your request.',
     'To withdraw and erase your saved exchanges here, send /revoke' + name + '.',
@@ -71,7 +74,11 @@ function createTelegram(config, { fetch = globalThis.fetch, consent } = {}) {
   let bot;
   let polling;
   const notices = new Map();
+  const failedWithdrawals = new Set();
   const downloading = new Map();
+  const queued = new Map();
+  let active = 0;
+  let resumePoll;
   const userId = id => 'telegram:' + bot.id + ':' + id;
 
   // Never propagate a fetch error, response body or URL containing the token.
@@ -192,19 +199,43 @@ function createTelegram(config, { fetch = globalThis.fetch, consent } = {}) {
     };
   }
 
+  function requestFailed(error) {
+    if (!signal.aborted) reportError('Telegram request failed', error);
+  }
+
+  // Queue only authorized questions. Edits and opt-outs must reach the core
+  // immediately, even while all the generation slots are in use.
+  function drain() {
+    while (!signal.aborted && active < MAX_ACTIVE && queued.size) {
+      const [id, job] = queued.entries().next().value;
+      queued.delete(id);
+      active++;
+      job.run().catch(requestFailed).finally(() => {
+        active--;
+        drain();
+      });
+    }
+    if (queued.size < POLL_BATCH) {
+      resumePoll?.();
+      resumePoll = undefined;
+    }
+  }
+
   async function dispatch(update, handle, since) {
     const raw = update.message ?? update.edited_message;
     if (!isGroup(raw?.chat) || !channels.has(String(raw.chat.id)) || !raw.from ||
-        raw.from.is_bot || raw.sender_chat || raw.forward_origin || raw.via_bot ||
-        (users && !users.has(String(raw.from.id)))) return;
+        raw.from.is_bot || raw.sender_chat || raw.forward_origin || raw.via_bot) return;
+    const account = String(raw.from.id);
+    const allowed = () => !users || users.has(account);
     const roomId = ['telegram', bot.id, raw.chat.id, topic(raw)].join(':');
     if (signal.aborted) return;
     const msg = normalize(raw, roomId);
     const key = roomId + '/' + msg.author.id;
-    msg.authorized = () => !signal.aborted && consent.has(msg);
+    msg.authorized = () => allowed() && !signal.aborted && !failedWithdrawals.has(key) && consent.has(msg);
     if (update.edited_message) {
+      queued.delete(msg.id);
       downloading.delete(msg.id);
-      if (consent.has(msg)) handle.edited(msg);
+      if (msg.authorized()) handle.edited(msg);
       return;
     }
     const addressedToMe = addressed(raw, bot);
@@ -212,14 +243,29 @@ function createTelegram(config, { fetch = globalThis.fetch, consent } = {}) {
     const { action, content } = addressedToMe;
     const fresh = raw.date >= since && raw.date * 1000 >= Date.now() - 120_000;
     if (action === 'revoke') {
+      // A former participant can still withdraw after a user allowlist change.
+      if (!allowed() && !failedWithdrawals.has(key) && !consent.has(msg)) return;
       notices.delete(key);
+      for (const [id, job] of queued) if (job.key === key) queued.delete(id);
       for (const [id, owner] of downloading) if (owner === key) downloading.delete(id);
-      consent.revoke(msg);
-      await handle.revoke(msg);
+      try {
+        if (consent.withdraw) consent.withdraw(msg, () => handle.revoke(msg));
+        else {
+          let cleanup;
+          try { cleanup = handle.revoke(msg); }
+          finally { consent.revoke(msg); }
+          await cleanup;
+        }
+        failedWithdrawals.delete(key);
+      } catch (error) {
+        failedWithdrawals.add(key);
+        if (fresh) await msg.reply({ content: 'I couldn’t confirm that your saved data was cleared. Please retry /revoke@' + bot.username + '.' });
+        throw error;
+      }
       if (fresh) await msg.reply({ content: 'You’re opted out here. I’ve cleared your saved exchanges in this topic.' });
       return;
     }
-    if (!fresh) return;
+    if (!allowed() || !fresh || failedWithdrawals.has(key)) return;
     if (action === 'consent' && notices.get(key)?.ready && notices.get(key).expires > Date.now()) {
       notices.delete(key);
       consent.grant(msg);
@@ -237,11 +283,17 @@ function createTelegram(config, { fetch = globalThis.fetch, consent } = {}) {
     }
     msg.content = content.replaceAll(token, '[redacted]');
     const photo = raw.photo?.at(-1);
+    queued.set(msg.id, { key, run: () => answer(msg, key, photo, handle) });
+    drain();
+  }
+
+  async function answer(msg, key, photo, handle) {
+    if (!msg.authorized()) return;
     if (photo) {
       downloading.set(msg.id, key);
       try {
         msg.imageUrl = await download(photo);
-        if (!downloading.has(msg.id) || !consent.has(msg) || signal.aborted) return;
+        if (!downloading.has(msg.id) || !msg.authorized()) return;
       } catch {
         if (downloading.has(msg.id) && !signal.aborted) await msg.reply({ content: 'I couldn’t read this photo. Please try a smaller JPEG or PNG.' });
         return;
@@ -256,26 +308,27 @@ function createTelegram(config, { fetch = globalThis.fetch, consent } = {}) {
     const since = Math.floor(Date.now() / 1000);
     let offset = 0;
     let delay = 1000;
-    let inFlight = 0;
     while (!signal.aborted) {
       try {
         const updates = await request('getUpdates', {
-          offset, timeout: 25, limit: 50, allowed_updates: ['message', 'edited_message'],
+          offset, timeout: 25, limit: POLL_BATCH, allowed_updates: ['message', 'edited_message'],
         });
         delay = 1000;
         for (const update of updates) {
           if (signal.aborted || !Number.isSafeInteger(update.update_id) || update.update_id < offset) continue;
           offset = update.update_id + 1;
-          if (inFlight >= 32 && !update.edited_message && !update.message?.text?.startsWith('/revoke@')) continue;
-          inFlight++;
-          dispatch(update, handle, since).catch(error => {
-            if (!signal.aborted) reportError('Telegram request failed', error);
-          }).finally(() => { inFlight--; });
+          dispatch(update, handle, since).catch(requestFailed);
         }
+        // Leave excess updates at Telegram instead of acknowledging and dropping them.
+        if (queued.size >= POLL_BATCH) await new Promise(resolve => { resumePoll = resolve; });
       } catch (error) {
         if (signal.aborted) break;
+        if (error.status === 409) {
+          reportError('Telegram polling stopped. Check for another bot instance or an active webhook.', error);
+          break;
+        }
         reportError('Telegram polling failed', error);
-        if ([401, 404, 409].includes(error.status)) break;
+        if ([401, 404].includes(error.status)) break;
         await sleep(Math.max(delay, (error.retryAfter || 0) * 1000), undefined, { signal }).catch(() => {});
         delay = Math.min(delay * 2, 30_000);
       }
@@ -292,7 +345,10 @@ function createTelegram(config, { fetch = globalThis.fetch, consent } = {}) {
     stop() {
       controller.abort();
       notices.clear();
+      failedWithdrawals.clear();
       downloading.clear();
+      queued.clear();
+      resumePoll?.();
       return polling;
     },
   };

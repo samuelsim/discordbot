@@ -64,6 +64,7 @@ class TelegramState {
   #file;
   #key;
   #saved;
+  #withdrawing = false;
 
   constructor(file, key) {
     if (typeof key !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(key) ||
@@ -120,7 +121,27 @@ class TelegramState {
     this.flush();
   }
 
+  // Keep consent and the shared memory/plan tables in one encrypted snapshot.
+  // Their normal flush callbacks must not publish a partial withdrawal.
+  withdraw(msg, cleanup) {
+    this.db.exec('BEGIN IMMEDIATE');
+    this.#withdrawing = true;
+    try {
+      if (cleanup()?.then) throw new TypeError('Telegram withdrawal cleanup must be synchronous.');
+      this.revoke(msg);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      throw error;
+    } finally {
+      this.#withdrawing = false;
+    }
+    // On a disk error, keep the in-memory withdrawal effective and retryable.
+    this.flush();
+  }
+
   flush() {
+    if (this.#withdrawing) return false;
     if (this.db.isTransaction) throw new Error('Finish the Telegram state transaction before saving.');
     const current = this.#revision();
     if (current === this.#saved) return false;
