@@ -79,6 +79,7 @@ These direct requests work offline from OpenAI. If Kirara interprets other wordi
 
 Each configured channel or thread has its own shared memory. Kirara handles these requests locally, even when the API spending limit is reached. She may use OpenAI to interpret other wording.
 
+- Tell her `@Kirara remember that my nickname is Jo` or `@Kirara remember that I prefer tea`. Short, explicit first-person preferences get a local acknowledgement and priority in future answers. Up to four recent preferences for the speaker in this chat are brought back even after summarization. The latest nickname, favorite or correction takes precedence. Ordinary phrasing can still become part of conversation history. Preferences share the same 30-day expiry, chat visibility and deletion controls as other exchanges.
 - Ask `@Kirara How long do you remember our conversations?` for the retention policy or `@Kirara What do you remember about me?` to see up to five of your saved questions or notes in the channel.
 - Reply to your question or Kirara’s answer with `@Kirara forget this` to erase that exchange immediately. Use `@Kirara forget my last message` to erase your latest exchange or cancel your current request.
 - Say `@Kirara forget what I told you about hiking` or `@Kirara forget everything about me`. Kirara asks for confirmation before deleting matching exchanges. Within two minutes, say `@Kirara yes, forget it` to confirm or `@Kirara no, keep it` to cancel.

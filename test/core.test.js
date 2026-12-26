@@ -34,3 +34,25 @@ test('shared core runs without a platform client and isolates identical names in
   await receive(request('one', 'Again', '2'));
   assert.equal(generate.mock.calls[2].arguments[0].input.length, 3);
 });
+
+test('direct preferences survive lossy summaries but disappear on explicit forgetting', async t => {
+  const memory = new ChannelMemory(':memory:', async batch => batch.map((_, i) => i === 1 ? 'Remember that I like fakes' : ''));
+  t.after(() => memory.close());
+  const generate = t.mock.fn(async () => ({ text: 'Hello' }));
+  const receive = createKirara({ memory, generate });
+  const ask = (text, id) => request('friends', text, id);
+  const first = ask('Remember that my nickname is Jo!', 1);
+  await receive(first);
+  assert.match(first.replies[0], /30 days/);
+  assert.equal(generate.mock.callCount(), 0);
+  for (let i = 2; i <= 32; i++) await memory.save(ask('story', i), 'a' + i, 'ordinary story', 'response');
+  await receive(ask('Hello again', 33));
+  const context = JSON.stringify(generate.mock.calls[0].arguments[0].input);
+  assert.match(context, /nickname is Jo/);
+  assert.doesNotMatch(context, /like fakes/);
+  await receive(ask('forget my nickname', 34));
+  await receive(ask('yes, forget it', 35));
+  assert.deepEqual(memory.own(first, { targetId: first.id }), []);
+  await receive(ask('Hello again', 36));
+  assert.doesNotMatch(JSON.stringify(generate.mock.calls[1].arguments[0].input), /nickname is Jo/);
+});

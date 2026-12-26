@@ -6,6 +6,7 @@ const { createMemoryControls } = require('./memory-controls');
 const { withProgress } = require('./progress');
 const { isPlanRequest } = require('./plans');
 const { createPlanControls } = require('./plan-controls');
+const { extractPreference, personalContext, mergePersonalContext } = require('./social');
 const { deliver } = require('./delivery');
 
 const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?:generating|working on (?:this|it)))[.!]?$/i;
@@ -49,10 +50,22 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
     active.set(author.id, current);
     let pending;
     try {
+      const preference = !request.imageUrl && extractPreference(request.text);
+      if (preference) {
+        if (!canRead()) return await message.reply({ content: 'You need permission to read this chat’s history to save a preference.' });
+        const text = 'I’ll remember that for up to 30 days here, nya~ Others here can ask about it. Tell me to forget it anytime.';
+        pending = await message.reply({ content: text });
+        current.answerId = pending.id;
+        signal.throwIfAborted();
+        await memory.save(message, pending.id, preference, text);
+        return;
+      }
       pending = await message.reply({ content: THINKING[Math.floor(Math.random() * THINKING.length)] });
       current.answerId = pending.id;
       signal.throwIfAborted();
-      const history = canRead() ? memory.recall(message, request.text, allowedUsers) : [];
+      const history = canRead() ? mergePersonalContext(
+        memory.recall(message, request.text, allowedUsers), personalContext(memory, message, allowedUsers)
+      ) : [];
       current.historyIds = history.flatMap(row => [row.questionId, row.answerId]).filter(Boolean);
       const args = { platform: message.platform, userId: author.id, input: conversation(history, message, request) };
       if (planner && canRead()) args.allowPlans = true;

@@ -1,6 +1,7 @@
 'use strict';
 
 const { DatabaseSync } = require('node:sqlite');
+const { extractPreference } = require('./social');
 const { reportError } = require('./errors');
 
 const RETENTION = 30 * 24 * 60 * 60 * 1000;
@@ -157,8 +158,12 @@ class ChannelMemory {
     const index = this.db.prepare('INSERT INTO search(rowid, terms) VALUES (?, ?)');
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      batch.forEach(({ questionId }, i) => {
-        const note = clip(notes[i].trim(), 320);
+      batch.forEach(({ questionId, question }, i) => {
+        // Keep explicit, short first-person preferences verbatim. A generated
+        // summary must never be promoted to a user-authored preference.
+        let note = clip(notes[i].trim(), 320);
+        if (extractPreference(question) === question) note = question;
+        else if (extractPreference(note)) note = '';
         if (!note) return discard.run(questionId);
         // Never recreate an exchange forgotten while the request was in flight.
         const row = update.get(note, questionId);
