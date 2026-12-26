@@ -130,6 +130,33 @@ test('preserves punctuation after a UTF-16 citation following an emoji', () => {
   assert.equal(responseText({ output }), '😺 Result [example.org](<https://example.org/abc>).');
 });
 
+test('only reads channel context on demand, replays reasoning, and keeps web tools out of the follow-up', async () => {
+  const { client } = fakeAPI(['gpt-6.3-astra']);
+  const readChannel = test.mock.fn(async () => [{ author: 'Kim', text: 'coffee' }]);
+  const generate = createAssistant(client, 'Kirara');
+  const input = [{ role: 'user', content: 'What happened?' }];
+  await generate({ userId: '1', input, readChannel });
+  assert.equal(readChannel.mock.callCount(), 0);
+  const output = [
+    { type: 'reasoning', encrypted_content: 'temporary' },
+    { type: 'function_call', name: 'read_channel_context', call_id: 'c1', arguments: '{}' },
+  ];
+  const calls = [];
+  client.responses.create = async options => {
+    calls.push(options);
+    if (calls.length === 1) return { status: 'completed', output };
+    return { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Coffee.' }] }] };
+  };
+  const result = await generate({ userId: '1', input, readChannel });
+  assert.deepEqual(result, { text: 'Coffee.', usedChannel: true });
+  assert.equal(readChannel.mock.callCount(), 1);
+  assert.equal(calls[0].tools[1].name, 'read_channel_context');
+  assert.deepEqual(calls[1].input.slice(0, -1), [...input, ...output]);
+  assert.equal(calls[1].input.at(-1).call_id, 'c1');
+  assert.deepEqual(calls[1].tools, []);
+  assert.equal(calls[1].store, false);
+});
+
 test('summaries request structured output at maximum effort without any tools', async () => {
   const { client } = fakeAPI(['gpt-6.3-astra']);
   client.responses.create = async opts => {

@@ -7,7 +7,7 @@ const { parseConfig } = require('../src/config');
 const { createHandler, splitReply } = require('../src/bot');
 const { HELP, MEMORY, FORGOTTEN } = require('../src/conversation');
 const { FAILURE } = require('../src/errors');
-const { ChannelMemory } = require('../src/memory');
+const { ChannelMemory, RETENTION } = require('../src/memory');
 
 const channelId = '1234567890123456789';
 const bot = { id: '99', username: 'Kitty', bot: true };
@@ -117,6 +117,36 @@ test('namesakes keep distinct answers when the second request finishes first', a
   assert.match(input[4].content[0].text, /replying to #2\] Alex \(U2\)/);
 });
 
+test('temporary channel context excludes unrelated rooms, old chat, webhooks and bot exchanges', async () => {
+  const msg = message({ content: '<@99> What did they just discuss?', reference: { messageId: '5' } });
+  const plain = { mentions: { users: new Collection() }, createdTimestamp: Date.now() };
+  msg.history.set('9', message({ ...plain, author: bot, content: 'other bot' }));
+  msg.history.set('8', message({ ...plain, guildId: 'elsewhere' }));
+  msg.history.set('7', message({ ...plain, channelId: 'elsewhere' }));
+  msg.history.set('6', message({ ...plain, webhookId: 'secret' }));
+  msg.history.set('5', message({ ...plain, id: '5', content: 'a temporary remark' }));
+  msg.history.set('4', message({ ...plain, createdTimestamp: Date.now() - RETENTION - 1 }));
+  msg.history.set('3', message({ content: '<@99> $forget$' }));
+  await handler(async ({ readChannel }) => {
+    assert.deepEqual(await readChannel(), [{ author: 'Alex', text: 'a temporary remark', repliedTo: true }]);
+    return { text: 'They discussed a temporary remark.', usedChannel: true };
+  }, { ...config, channelContext: true })(msg);
+  assert.deepEqual(msg.fetches, [{ before: '10', limit: 50, cache: false }]);
+  assert.deepEqual(memory.recall(msg, 'remark'), []);
+  assert.match(msg.edits[0].content, /temporary remark/);
+});
+
+test('cannot fetch ordinary chat after the person cancels the request', async () => {
+  const msg = message();
+  const handle = handler(async ({ readChannel }) => {
+    handle.remove(msg);
+    await readChannel();
+  }, { ...config, channelContext: true });
+  await handle(msg);
+  assert.deepEqual(msg.fetches, []);
+  assert.equal(msg.edits[0].content, 'Request cancelled.');
+});
+
 test('memory explanations and forgetting work locally, even when the API cannot reply', async () => {
   const generate = test.mock.fn();
   const handle = handler(generate);
@@ -158,8 +188,9 @@ test('never grants channel history to a member who cannot read it', async () => 
   const msg = message({ member: { permissionsIn: () => ({ has: () => false }) } });
   await memory.save({ ...msg, id: '8' }, '9', 'private question', 'private reply');
   const generate = test.mock.fn(async () => ({ text: 'I have no context.' }));
-  await handler(generate, config)(msg);
+  await handler(generate, { ...config, channelContext: true })(msg);
   const args = generate.mock.calls[0].arguments[0];
+  assert.equal(args.readChannel, undefined);
   assert.equal(args.input.length, 1);
   assert.doesNotMatch(JSON.stringify(args.input), /private/);
 });

@@ -1,5 +1,6 @@
 'use strict';
 
+const { RETENTION } = require('./memory');
 const THINKING = [
   'Kirara is pondering hard...',
   'Kirara is contemplating deeply...',
@@ -9,7 +10,7 @@ const THINKING = [
   'Kirara is performing mental gymnastics...',
 ];
 const HELP = 'Mention me with a question, attach a picture, or ask me to draw something. I remember up to 30 days. Ask me $memory$ for details, nya~';
-const MEMORY = 'I remember our conversations in this channel for up to 30 days, nya~ Older exchanges become short notes. Other people here can ask about them. Mention me with $forget$ to erase your exchanges here. This leaves the original Discord messages in place.';
+const MEMORY = 'I remember our conversations in this channel for up to 30 days, nya~ Older exchanges become short notes. Other people here can ask about them. I can read recent ordinary chat when needed and send it to OpenAI for that answer, without saving it in my memory. Mention me with $forget$ to erase your exchanges here. This leaves the original Discord messages in place.';
 const FORGOTTEN = 'I’ve forgotten your saved exchanges in this channel. The messages on Discord are still there, nya~';
 
 function isRequest(message, botId, config) {
@@ -69,4 +70,25 @@ function conversation(history, message, request) {
   return input;
 }
 
-module.exports = { THINKING, HELP, MEMORY, FORGOTTEN, isRequest, readRequest, conversation };
+// Only the requesting channel is reachable. The model cannot choose a channel,
+// a user or a message ID. Ordinary chat is never written to the memory database.
+async function readChannelContext(message, config) {
+  const botId = message.client.user.id;
+  const messages = await message.channel.messages.fetch({ before: message.id, limit: 50, cache: false });
+  const target = message.reference?.messageId;
+  const cutoff = Date.now() - RETENTION;
+  const result = [];
+  for (const item of [...messages.values()].reverse()) {
+    if (item.guildId !== message.guildId || item.channelId !== message.channelId ||
+        item.createdTimestamp <= cutoff || item.author.bot || item.webhookId || item.system ||
+        item.mentions.users.has(botId) || !item.content?.trim() ||
+        (config.users && !config.users.has(item.author.id))) continue;
+    result.push({
+      author: item.author.username, text: plainText(item, botId),
+      ...(item.id === target ? { repliedTo: true } : {}),
+    });
+  }
+  return result;
+}
+
+module.exports = { THINKING, HELP, MEMORY, FORGOTTEN, isRequest, readRequest, conversation, readChannelContext };

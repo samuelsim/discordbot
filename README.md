@@ -62,6 +62,12 @@ A synthetic 30-day benchmark used four channels and five saved exchanges per act
 | 50 | 7,500 | 7.3 MB |
 | 100 | 15,000 | 14.5 MB |
 
+## Reading surrounding conversation
+
+Try `@Kirara What did we just decide about dinner?` When the answer depends on surrounding chat, Kirara can request text from the **last 50 messages in the same channel** before the mention. This requires [Message Content Intent](https://docs.discord.com/developers/events/gateway#message-content-intent) for the application in the Discord Developer Portal and Read Message History for both the bot and the requester. The startup check reports the application setting. Kirara checks the member’s permissions at request time.
+
+Kirara filters out messages over 30 days old, bot messages, webhooks, system messages, exchanges with Kirara and authors excluded by `ALLOWED_USER_IDS`. It sends the remaining usernames and text to OpenAI for that reply. It leaves both the ordinary chat and the answer based on it out of local memory. The follow-up request has no web search tool. Let channel members know about this behavior before using it with private discussions.
+
 ## OpenAI access and costs
 
 Kirara checks [available models](https://developers.openai.com/api/reference/resources/models/methods/list) at startup and before each generation. Concurrent requests share a lookup. Kirara chooses the latest stable numbered Astra model from GPT-6.3 onward at maximum reasoning and the latest stable Sunburst model from GPT-Image-2.6 onward at maximum quality. Dated snapshots and specialist variants are skipped. If the model family names or supported settings change, update `src/openai.js`. Chat still works without image access.

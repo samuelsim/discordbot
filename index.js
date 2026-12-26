@@ -3,7 +3,7 @@
 const { once } = require('node:events');
 const { mkdirSync } = require('node:fs');
 const { join } = require('node:path');
-const { Client, Events, GatewayIntentBits, PermissionFlagsBits, Partials } = require('discord.js');
+const { Client, Events, GatewayIntentBits, PermissionFlagsBits, ApplicationFlags, Partials } = require('discord.js');
 const { OpenAI } = require('openai');
 const { ConfigError, loadConfig } = require('./src/config');
 const { availableModels, createAssistant, summarize } = require('./src/openai');
@@ -70,6 +70,11 @@ async function main() {
       bot.login(config.token),
     ]);
     const usable = await checkChannels(bot, config.channels);
+    // REST message access is determined by the application flags. We don't
+    // subscribe to a feed of ordinary message content through the Gateway.
+    config.channelContext = bot.application.flags.any(
+      ApplicationFlags.GatewayMessageContent | ApplicationFlags.GatewayMessageContentLimited);
+    console.log('On-demand channel context: ' + (config.channelContext ? 'available' : 'disabled'));
     if (checkOnly) {
       if (usable < config.channels.size || !models?.image) process.exitCode = 1;
       console.log('Connection check finished. No messages or generations sent.');

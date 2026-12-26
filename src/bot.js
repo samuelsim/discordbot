@@ -1,7 +1,7 @@
 'use strict';
 
 const { PermissionFlagsBits } = require('discord.js');
-const { THINKING, HELP, MEMORY, FORGOTTEN, isRequest, readRequest, conversation } = require('./conversation');
+const { THINKING, HELP, MEMORY, FORGOTTEN, isRequest, readRequest, conversation, readChannelContext } = require('./conversation');
 const { FAILURE, limitNotice, reportError } = require('./errors');
 
 function splitReply(text) {
@@ -70,6 +70,14 @@ function createHandler(config, generate, memory) {
       const canRead = () => message.member?.permissionsIn(message.channel).has(PermissionFlagsBits.ReadMessageHistory);
       const history = canRead() ? memory.recall(message, request.text, config.users) : [];
       const args = { userId: author.id, input: conversation(history, message, request) };
+      if (canRead() && config.channelContext) {
+        args.readChannel = async () => {
+          if (current.cancelled || !canRead()) throw new Error('Channel context unavailable');
+          const context = await readChannelContext(message, config);
+          if (current.cancelled || !canRead()) throw new Error('Channel context unavailable');
+          return context;
+        };
+      }
       const result = current.cancelled ? null : await generate(args);
       if (current.cancelled) {
         if (!current.deleted) await pending.edit({ content: 'Request cancelled.' });
@@ -81,7 +89,7 @@ function createHandler(config, generate, memory) {
         if (part.trim() && !current.cancelled) await message.reply({ content: part });
       }
       console.log(new Date().toISOString(), result.images ? 'Image sent.' : 'Chat reply sent.');
-      if (!current.cancelled) {
+      if (!result.usedChannel && !current.cancelled) {
         const question = request.imageUrl ? request.text + ' [image attached]' : request.text;
         const answer = result.images ? '[Image generated] ' + (result.text || '') : result.text;
         memory.save(message, current.answerId, question, answer)
