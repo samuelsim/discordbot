@@ -16,7 +16,7 @@ const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?
 
 // Each adapter supplies authorized, normalized requests. Its event IDs must
 // be stable and unique across rooms, including after a process restart.
-function createKirara({ generate, memory, allowedUsers, plans, participation }) {
+function createKirara({ generate, memory, allowedUsers, plans, participation, reminders }) {
   const planner = plans && createPlanControls(plans);
   const game = createGame();
   const active = new Map();
@@ -28,7 +28,7 @@ function createKirara({ generate, memory, allowedUsers, plans, participation }) 
     const { author, canRead } = message;
     const request = { text: message.content, imageUrl: message.imageUrl };
     const local = participation?.request(message) ?? controls.request(message, request.text, canRead)
-      ?? game.request(message);
+      ?? game.request(message) ?? reminders?.request(message);
     if (local) {
       const reply = await message.reply({ content: local.text });
       local.sent?.(reply.id);
@@ -139,6 +139,7 @@ function createKirara({ generate, memory, allowedUsers, plans, participation }) 
     const job = active.get(message.author.id);
     if (job?.roomId === message.roomId) job.cancel();
     game.revoke(message);
+    reminders?.revoke(message);
     controls.revoke(message);
     planner?.revoke(message);
   };
@@ -146,6 +147,7 @@ function createKirara({ generate, memory, allowedUsers, plans, participation }) 
   handle.clear = participation?.clear;
   handle.rsvp = planner?.rsvp;
   handle.remove = message => {
+    reminders?.remove(message);
     participation?.remove(message);
     planner?.remove(message);
     if (stopped) return;
@@ -168,6 +170,7 @@ function createKirara({ generate, memory, allowedUsers, plans, participation }) 
   };
   handle.stop = () => {
     stopped = true;
+    reminders?.close();
     game.stop();
     participation?.stop();
     planner?.stop();

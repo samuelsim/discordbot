@@ -10,6 +10,7 @@ const { ConfigError, loadConfig } = require('./src/config');
 const { availableModels, createAssistant, createParticipant, summarize } = require('./src/openai');
 const { createKirara } = require('./src/core');
 const { createParticipation } = require('./src/participation');
+const { Reminders } = require('./src/reminders');
 const { GroupPlans } = require('./src/plans');
 const { ChannelMemory } = require('./src/memory');
 const { limitNotice, reportError } = require('./src/errors');
@@ -90,6 +91,7 @@ async function main() {
       service.plans = new GroupPlans(service.memory.db, Date.now, flush);
       state?.flush();
       service.handle = createKirara({
+        reminders: adapter.sendReminder ? new Reminders(service.memory.db, adapter.sendReminder) : undefined,
         participation: service.settings.channelContext
           ? createParticipation({ decide: createParticipant(openai, config.prompt, usage) }) : undefined,
         generate, memory: service.memory, plans: service.plans, allowedUsers: adapter.allowedUsers,

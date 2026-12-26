@@ -109,3 +109,21 @@ test('number games bypass the API and are cleared on revocation by the organizer
   assert.match(check.replies[0], /No number game/);
   assert.equal(generate.mock.callCount(), 0);
 });
+
+test('a reminder can be created, listed and cancelled in one room without OpenAI', async t => {
+  const { Reminders } = require('../src/reminders');
+  const memory = new ChannelMemory(':memory:', async () => []);
+  const reminders = new Reminders(memory.db, t.mock.fn());
+  const generate = t.mock.fn();
+  const receive = createKirara({ memory, generate, reminders });
+  t.after(() => { receive.stop(); memory.close(); });
+  const ask = async (id, text) => {
+    const msg = { ...request('discord', text, id), channelId: 'room' };
+    await receive(msg);
+    return msg.replies.at(-1);
+  };
+  assert.match(await ask(1, 'remind me in 2 hours to make tea'), /Reminder #1/);
+  assert.match(await ask(2, 'show my reminders'), /#1/);
+  assert.match(await ask(3, 'cancel reminder 1'), /Cancelled/);
+  assert.equal(generate.mock.callCount(), 0);
+});

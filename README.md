@@ -113,6 +113,12 @@ A synthetic 30-day benchmark used four channels and five saved exchanges per act
 
 Mention Kirara with “catch me up” or “what did I miss?” to summarize recent discussion, decisions, open questions and follow-ups. She uses eligible ordinary Discord messages when available, otherwise up to 24 recent saved exchanges in the same room. The recap identifies the sample. Kirara cannot see your last read position. Recaps use no search or image tools and are excluded from saved conversations.
 
+## Personal reminders on Discord
+
+Try `@Kirara remind me in 20 minutes to check the oven`. Use a whole number of minutes, hours, days or weeks from one minute to 30 days. The task can contain up to 400 characters without links or mentions. Say “show my reminders” to see your IDs and times here, “cancel reminder 2” to remove one, or “cancel my reminders” to remove all your reminders here.
+
+The request and the reminder are visible in the channel. Kirara stores the task and due time locally until delivery, cancellation or expiry. She replies to your original message and can notify you. She checks the original, membership and permissions again before sending. Editing or deleting the original prevents delivery. When the PC is off, reminders can catch up within one hour of the due time, subject to 30-day expiry. Delivery is best effort. Failed sends are never replayed.
+
 ## Number game
 
 Say `@Kirara start a number game` and let friends join with `@Kirara guess 42`. You share ten guesses to find a number from 1 to 100. Kirara gives higher/lower and warmer/colder hints. Ask for “number game status”, “leave the number game” or, as starter, “stop the number game”. The room can see guesses and the current leader. The game uses no OpenAI calls and stays in RAM for up to ten minutes or until a restart. Earlier chat posts may remain.

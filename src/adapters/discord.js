@@ -4,6 +4,7 @@ const { once } = require('node:events');
 const { Client, Events, GatewayIntentBits, PermissionFlagsBits, ApplicationFlags, Partials, MessageFlags } = require('discord.js');
 const { ConfigError } = require('../config');
 const { reportError } = require('../errors');
+const { createReminderSender } = require('./discord-reminders');
 const { RETENTION } = require('../memory');
 
 function isRequest(message, botId, config) {
@@ -181,6 +182,7 @@ function createDiscord(config) {
 
   return {
     allowedUsers: config.users,
+    sendReminder: createReminderSender(bot, config),
     async check() {
       await Promise.all([
         once(bot, Events.ClientReady, { signal: AbortSignal.timeout(60_000) }),
