@@ -91,22 +91,72 @@ function availableModels(client) {
   return lookups.get(client);
 }
 
-async function respond(client, options) {
-  const response = await client.responses.create({
-    ...options, reasoning: { effort: 'max' }, store: false,
-  });
-  if (response.status !== 'completed') {
-    const error = new Error('Incomplete OpenAI response');
-    error.code = response.error?.code;
-    error.type = response.error?.type;
-    throw error;
+function responseError(details) {
+  const error = new Error('Incomplete OpenAI response');
+  error.code = details?.code;
+  error.type = details?.type;
+  return error;
+}
+
+// Only these labels leave the stream. Never forward deltas, tool arguments,
+// reasoning, queries or image previews to Discord.
+function progressStage(event) {
+  switch (event.type) {
+    case 'response.created':
+    case 'response.web_search_call.completed':
+    case 'response.image_generation_call.completed':
+    case 'response.in_progress': return 'thinking';
+    case 'response.web_search_call.in_progress':
+    case 'response.web_search_call.searching': return 'searching';
+    case 'response.image_generation_call.in_progress':
+    case 'response.image_generation_call.generating': return 'drawing';
+    case 'response.output_text.delta':
+    case 'response.refusal.delta': return 'writing';
+    case 'response.output_item.added':
+      if (event.item.type === 'reasoning') return 'thinking';
+      if (event.item.type === 'web_search_call') return 'searching';
+      if (event.item.type === 'image_generation_call') return 'drawing';
   }
+}
+
+async function readStream(stream, onProgress, signal) {
+  let previous;
+  for await (const event of stream) {
+    signal?.throwIfAborted();
+    // The terminal event includes all output items, annotations and final images.
+    if (event.type === 'response.completed') return event.response;
+    if (event.type === 'error') throw responseError(event.error ?? event);
+    if (event.type === 'response.failed' || event.type === 'response.incomplete') {
+      throw responseError(event.response?.error);
+    }
+    const stage = progressStage(event);
+    if (stage && stage !== previous) {
+      previous = stage;
+      onProgress(stage);
+    }
+  }
+  // The SDK can end iteration quietly after the transport is aborted.
+  signal?.throwIfAborted();
+  throw new Error('OpenAI stream ended before completion');
+}
+
+async function respond(client, options, { onProgress, signal } = {}) {
+  signal?.throwIfAborted();
+  const body = { ...options, reasoning: { effort: 'max' }, store: false };
+  if (onProgress) body.stream = true;
+  const result = await client.responses.create(body, { signal });
+  const response = onProgress ? await readStream(result, onProgress, signal) : result;
+  signal?.throwIfAborted();
+  if (response?.status !== 'completed') throw responseError(response?.error);
   return response;
 }
 
 function createAssistant(client, prompt) {
-  return async function generate({ userId, input, readChannel }) {
+  return async function generate({ userId, input, readChannel, onProgress, signal }) {
+    signal?.throwIfAborted();
     const models = await availableModels(client);
+    signal?.throwIfAborted();
+    const progress = { onProgress, signal };
     const safety_identifier = createHash('sha256').update('discord:' + userId).digest('hex');
 
     if (!models.chat) throw new ModelUnavailable('No compatible Astra model is available.');
@@ -123,7 +173,7 @@ function createAssistant(client, prompt) {
     else instructions.push('Reading earlier channel chat is unavailable for this request.');
     tools.push(MEMORY_TOOL);
     options.instructions = instructions.join('\n\n');
-    let response = await respond(client, { ...options, input, tools, tool_choice: 'auto' });
+    let response = await respond(client, { ...options, input, tools, tool_choice: 'auto' }, progress);
     const outputs = [...response.output];
     const calls = response.output.filter(item => item.type === 'function_call');
     if (calls.some(call => call.name === MEMORY_TOOL.name)) {
@@ -133,13 +183,15 @@ function createAssistant(client, prompt) {
       if (!readChannel || calls.some(call => call.name !== CHANNEL_TOOL.name)) {
         throw new Error('Unexpected function call');
       }
+      onProgress?.('reading');
+      signal?.throwIfAborted();
       const output = JSON.stringify(await readChannel());
       const results = calls.map(call => ({ type: 'function_call_output', call_id: call.call_id, output }));
       // Replay reasoning with the tool results. Keep web access off for this turn.
       response = await respond(client, {
         ...options, input: [...input, ...response.output, ...results],
         tools: models.image ? [imageTool] : [],
-      });
+      }, progress);
       outputs.push(...response.output);
     }
     const text = responseText(response);

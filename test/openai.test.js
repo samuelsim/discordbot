@@ -6,7 +6,7 @@ const { OpenAI } = require('openai');
 const { availableModels, createAssistant, summarize, ModelUnavailable } = require('../src/openai');
 
 // Exercise the real SDK's HTTP serialization and response parsing without using credentials.
-function fakeAPI(ids) {
+function fakeAPI(ids, streams = []) {
   const posts = [];
   const client = new OpenAI({
     apiKey: 'offline',
@@ -19,6 +19,13 @@ function fakeAPI(ids) {
       }
       posts.push({ path, body: JSON.parse(init.body) });
       assert.equal(path, '/v1/responses');
+      if (posts.at(-1).body.stream) {
+        const events = streams.shift().map(event =>
+          'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n');
+        return new Response(events.join('') + 'data: [DONE]\n\n', {
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
       return Response.json({
         object: 'response', status: 'completed',
         output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Hello!' }] }],
@@ -201,12 +208,97 @@ test('summaries request structured output at maximum effort without any tools', 
   const { client } = fakeAPI(['gpt-6.3-astra']);
   client.responses.create = async opts => {
     assert.equal(opts.store, false);
+    assert.equal(opts.stream, undefined);
     assert.equal(opts.reasoning.effort, 'max');
     assert.equal(opts.text.format.type, 'json_schema');
     assert.equal(opts.tools, undefined);
     return { status: 'completed', output_text: '{"notes":["likes tea"]}' };
   };
   assert.deepEqual(await summarize(client, [{ question: 'I like tea', answer: 'ok' }]), ['likes tea']);
+});
+
+function completed(...output) {
+  return { type: 'response.completed', response: { status: 'completed', output } };
+}
+
+test('real SDK streaming exposes only stage changes and delivers the final cited text and PNG', async () => {
+  const { client, posts } = fakeAPI(['gpt-6.3-astra', 'gpt-image-2.6-sunburst'], [[
+    { type: 'response.created' },
+    { type: 'response.output_item.added', item: { type: 'reasoning' } },
+    { type: 'response.reasoning_text.delta', delta: 'private' },
+    { type: 'response.web_search_call.in_progress' },
+    { type: 'response.web_search_call.searching', query: 'private' },
+    { type: 'response.web_search_call.completed' },
+    { type: 'response.image_generation_call.generating' },
+    { type: 'response.image_generation_call.partial_image', partial_image_b64: 'private' },
+    { type: 'response.output_text.delta', delta: 'draft' },
+    { type: 'response.output_text.delta', delta: 'another draft' },
+    completed(
+      { type: 'image_generation_call', status: 'completed', result: Buffer.from('png').toString('base64') },
+      { type: 'message', content: [{ type: 'output_text', text: 'Hello [1]', annotations: [
+        { type: 'url_citation', url: 'https://example.org/cat', start_index: 6, end_index: 9 },
+      ] }] },
+    ),
+  ]]);
+  const stages = [];
+  const result = await createAssistant(client, '')({ userId: '1', input: [], onProgress: (...args) => stages.push(args) });
+  assert.deepEqual(stages, [['thinking'], ['searching'], ['thinking'], ['drawing'], ['writing']]);
+  assert.deepEqual(result, { text: 'Hello [example.org](<https://example.org/cat>)', images: [Buffer.from('png')] });
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.stream, true);
+  assert.equal(posts[0].body.store, false);
+  assert.equal(posts[0].body.reasoning.effort, 'max');
+});
+
+test('channel reading is reported only for a validated call, then the follow-up streams too', async () => {
+  const { client, posts } = fakeAPI(['gpt-6.3-astra'], [
+    [completed({ type: 'function_call', name: 'review_memory', arguments: '{"action":"policy","topic":""}' })],
+    [completed({ type: 'function_call', name: 'read_channel_context', call_id: 'c1', arguments: '{}' })],
+    [{ type: 'response.in_progress' }, { type: 'response.refusal.delta', delta: 'partial' },
+      completed({ type: 'message', content: [{ type: 'refusal', refusal: 'Sorry.' }] })],
+  ]);
+  const generate = createAssistant(client, '');
+  const stages = [];
+  const args = { userId: '1', input: [], readChannel: test.mock.fn(async () => []), onProgress: stage => stages.push(stage) };
+  assert.deepEqual(await generate(args), { memoryRequest: { action: 'policy', topic: '' } });
+  assert.deepEqual(stages, []);
+  assert.deepEqual(await generate(args), { text: 'Sorry.', usedChannel: true });
+  assert.deepEqual(stages, ['reading', 'thinking', 'writing']);
+  assert.equal(args.readChannel.mock.callCount(), 1);
+  assert.equal(posts[2].body.input.at(-1).call_id, 'c1');
+  assert.ok(posts.every(({ body }) => body.stream && !body.store));
+});
+
+test('failed and interrupted streams retain quota codes, reject partial results and never retry', async () => {
+  const code = 'api_key_spend_limit_exceeded';
+  const { client, posts } = fakeAPI(['gpt-6.3-astra'], [
+    [{ type: 'response.failed', response: { status: 'failed', error: { code } } }],
+    [{ type: 'error', code, message: 'sensitive provider message' }],
+    [{ type: 'response.incomplete', response: { status: 'incomplete' } }],
+    [{ type: 'response.output_text.delta', delta: 'draft' }],
+  ]);
+  const generate = createAssistant(client, '');
+  const args = { userId: '1', input: [], onProgress() {} };
+  await assert.rejects(generate(args), { code });
+  await assert.rejects(generate(args), { code });
+  await assert.rejects(generate(args), /Incomplete/);
+  await assert.rejects(generate(args), /ended before completion/);
+  assert.equal(posts.length, 4);
+});
+
+test('aborting a live stream or a pending channel read prevents further actions', async () => {
+  const channel = completed({ type: 'function_call', name: 'read_channel_context', call_id: 'c1', arguments: '{}' });
+  const { client, posts } = fakeAPI(['gpt-6.3-astra'], [[{ type: 'response.created' }, channel], [channel]]);
+  const generate = createAssistant(client, '');
+  for (const stage of ['thinking', 'reading']) {
+    const controller = new AbortController();
+    const readChannel = test.mock.fn();
+    const onProgress = current => { if (current === stage) controller.abort(); };
+    await assert.rejects(generate({ userId: '1', input: [], readChannel, onProgress, signal: controller.signal }),
+      { name: 'AbortError' });
+    assert.equal(readChannel.mock.callCount(), 0);
+  }
+  assert.equal(posts.length, 2);
 });
 
 test('concurrent model discovery shares one lookup and recovers immediately after rejection', async () => {
