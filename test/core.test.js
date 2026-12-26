@@ -56,3 +56,24 @@ test('direct preferences survive lossy summaries but disappear on explicit forge
   await receive(ask('Hello again', 36));
   assert.doesNotMatch(JSON.stringify(generate.mock.calls[1].arguments[0].input), /nickname is Jo/);
 });
+
+test('recaps use current chat without saving it or supplying tools, and respect permission changes', async t => {
+  const memory = new ChannelMemory(':memory:', async () => []);
+  t.after(() => memory.close());
+  let permitted = true;
+  const generate = t.mock.fn(async () => ({ text: 'Dinner Saturday.' }));
+  const receive = createKirara({ memory, generate });
+  const ask = id => ({ ...request('one', 'Catch me up', id), canRead: () => permitted,
+    readChannel: async () => [{ author: 'Lee', text: 'Dinner Saturday' }] });
+  const first = ask(1);
+  await receive(first);
+  assert.match(first.replies.at(-1), /Dinner/);
+  assert.ok(generate.mock.calls[0].arguments[0].recap);
+  assert.deepEqual(memory.own(first), []);
+  generate.mock.mockImplementationOnce(async () => { permitted = false; return { text: 'SECRET' }; });
+  const second = ask(2);
+  await receive(second);
+  assert.doesNotMatch(second.replies.at(-1), /SECRET/);
+  await receive(ask(3));
+  assert.equal(generate.mock.callCount(), 2);
+});

@@ -339,3 +339,14 @@ test('plan tool only proposes supported actions in rooms with plan access', asyn
   await generate({ userId: '1', input: [] });
   assert.ok(!posts[2].body.tools.some(t => t.name === 'group_plan'));
 });
+
+test('dedicated catch-up requests have no tools and use the context ledger', async t => {
+  const { client, posts } = fakeAPI(['gpt-6.3-astra', 'gpt-image-2.6-sunburst']);
+  const record = t.mock.fn();
+  const generate = createAssistant(client, 'Kirara', { record });
+  const result = await generate({ platform: 'test', userId: '1', input: [], recap: true });
+  assert.equal(result.text, 'Hello!');
+  assert.equal(posts[0].body.tools, undefined);
+  assert.equal(posts[0].body.reasoning.effort, 'max');
+  assert.equal(record.mock.calls[0].arguments[0], 'context');
+});

@@ -7,6 +7,7 @@ const { withProgress } = require('./progress');
 const { isPlanRequest } = require('./plans');
 const { createPlanControls } = require('./plan-controls');
 const { extractPreference, personalContext, mergePersonalContext } = require('./social');
+const { catchUpIntent, prepareRecap } = require('./recap');
 const { deliver } = require('./delivery');
 
 const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?:generating|working on (?:this|it)))[.!]?$/i;
@@ -39,6 +40,8 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
     }
     if (planner && isPlanRequest(request.text)) return planner.request(message);
     if (active.has(author.id)) return;
+    const recap = !request.imageUrl && catchUpIntent(request.text);
+    if (recap && !canRead()) return message.reply({ content: 'You need permission to read this chat’s history for a recap.' });
     if (!request.text && !request.imageUrl) return message.reply({ content: HELP });
 
     const controller = new AbortController();
@@ -77,8 +80,17 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
           return context;
         };
       }
-      const result = await withProgress(pending, current, generate, args);
+      const run = recap ? async ({ onProgress, signal }) => {
+        const { input } = await prepareRecap(message, history, signal, onProgress);
+        if (!input.length) return { text: 'I don’t have enough recent conversation here to recap, nya~' };
+        return generate({ platform: message.platform, userId: author.id, input, recap: true, onProgress, signal });
+      } : generate;
+      const result = await withProgress(pending, current, run, args);
       signal.throwIfAborted();
+      if ((recap || result.usedChannel || history.length) && !canRead()) {
+        await pending.edit({ content: 'I can’t share that context because your chat history access changed.' });
+        return;
+      }
       current.delivering = true;
       if (result.planRequest && plans) {
         const reply = plans.request(message, request.text, canRead, result.planRequest);
@@ -98,7 +110,7 @@ function createKirara({ generate, memory, allowedUsers, plans }) {
         if (part.trim() && !signal.aborted) await message.reply({ content: part });
       }
       console.log(new Date().toISOString(), result.images ? 'Image sent.' : 'Chat reply sent.');
-      if (!result.usedChannel && !signal.aborted) {
+      if (!recap && !result.usedChannel && !signal.aborted) {
         const question = request.imageUrl ? request.text + ' [image attached]' : request.text;
         const answer = result.images ? '[Image generated] ' + (result.text || '') : result.text;
         memory.save(message, current.answerId, question, answer)

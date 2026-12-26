@@ -103,6 +103,10 @@ A synthetic 30-day benchmark used four channels and five saved exchanges per act
 | 50 | 7,500 | 7.3 MB |
 | 100 | 15,000 | 14.5 MB |
 
+## Catching up
+
+Mention Kirara with “catch me up” or “what did I miss?” to summarize recent discussion, decisions, open questions and follow-ups. She uses eligible ordinary Discord messages when available, otherwise up to 24 recent saved exchanges in the same room. The recap identifies the sample. Kirara cannot see your last read position. Recaps use no search or image tools and are excluded from saved conversations.
+
 ## Reading surrounding conversation
 
 Try `@Kirara What did we just decide about dinner?` When the answer depends on surrounding chat, Kirara can request text from the **last 50 messages in the same channel** before the mention. This requires [Message Content Intent](https://docs.discord.com/developers/events/gateway#message-content-intent) for the application in the Discord Developer Portal and Read Message History for both the bot and the requester. The startup check reports the application setting. Kirara checks the member’s permissions at request time.

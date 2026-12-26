@@ -183,7 +183,7 @@ async function respond(client, options, { onProgress, signal, usage, kind = 'cha
 }
 
 function createAssistant(client, prompt, usage) {
-  return async function generate({ platform, userId, input, readChannel, allowPlans, onProgress, signal }) {
+  return async function generate({ platform, userId, input, readChannel, allowPlans, recap, onProgress, signal }) {
     signal?.throwIfAborted();
     const models = await availableModels(client);
     signal?.throwIfAborted();
@@ -193,6 +193,13 @@ function createAssistant(client, prompt, usage) {
     if (!models.chat) throw new ModelUnavailable('No compatible Astra model is available.');
     const instructions = [prompt, CHAT_RULES, 'Current date (UTC) ' + new Date().toISOString().slice(0, 10)];
     const options = { model: models.chat, safety_identifier };
+    if (recap) {
+      const response = await respond(client, { ...options, instructions: prompt, input },
+        { ...progress, kind: 'context' });
+      const text = responseText(response);
+      if (!text) throw new Error('Empty recap');
+      return { text };
+    }
     const tools = [{ type: 'web_search', user_location: { type: 'approximate' } }];
     const imageTool = {
       type: 'image_generation', model: models.image, quality: 'max', complexity: 'high',
