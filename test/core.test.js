@@ -144,3 +144,16 @@ test('forget my last message removes a preference during background summarizatio
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(lookup(), []);
 });
+
+test('help describes only available chat features, with no model calls', async t => {
+  const generate = t.mock.fn();
+  const basic = request('plain', 'What can you do?', 'guide');
+  await createKirara({ generate })(basic);
+  assert.match(basic.replies[0], /30 days/);
+  assert.doesNotMatch(basic.replies[0], /remind me|proactive/i);
+  const full = request('full', 'help', 'guide');
+  await createKirara({ generate, plans: {}, reminders: { request() {} } })(full);
+  assert.match(full.replies[0], /Remind me/);
+  assert.match(full.replies[0], /Start a plan/);
+  assert.equal(generate.mock.callCount(), 0);
+});

@@ -8,7 +8,7 @@ const parseConfig = env => parseSettings(env).discord;
 const { createKirara } = require('../src/core');
 const { discordHandler } = require('../src/adapters/discord');
 const { splitReply } = require('../src/delivery');
-const { HELP } = require('../src/conversation');
+const { help } = require('../src/conversation');
 const { FAILURE } = require('../src/errors');
 const { ChannelMemory, RETENTION } = require('../src/memory');
 
@@ -286,7 +286,7 @@ test('bare mentions and unsupported file-only messages return help without calli
   const generate = test.mock.fn();
   const msg = message({ content: '<@99>', attachments: new Collection([['x', { contentType: 'text/plain' }]]) });
   await handler(generate)(msg);
-  assert.deepEqual(msg.replies, [{ content: HELP }]);
+  assert.deepEqual(msg.replies, [{ content: help() }]);
   assert.equal(generate.mock.callCount(), 0);
 });
 

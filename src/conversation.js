@@ -8,7 +8,26 @@ const THINKING = [
   'Kirara puts on her thinking cap...',
   'Kirara is performing mental gymnastics...',
 ];
-const HELP = 'Mention me with a question, attach a picture, or ask me to draw something. I remember up to 30 days. You can ask “What do you remember about me?” or tell me what to forget, nya~';
+const HELP = [
+  '🐾 Ask me a question, attach a photo or ask me to draw a picture, nya~',
+  '• “Catch me up” for recent decisions and open questions.',
+  '• “Remember that I prefer tea” or “What do you remember about me?”',
+  '• “Forget what I told you about tea” to review a deletion.',
+  '• “Show us our Group Wrapped” for local chat stats.',
+  '• “Start a number game” to play together.',
+  '• “Cancel this request” to stop my current reply.',
+].join('\n');
+const RETENTION_NOTICE = 'I remember our exchanges here for up to 30 days. Other people in this chat can ask about them.';
+
+function help({ plans, reminders, participation } = {}) {
+  return [
+    HELP,
+    plans && '• “Start a plan for Friday dinner” then “count me in” or “mark me as maybe”.',
+    reminders && '• “Remind me in 2 hours to book a table” for a public reminder here.',
+    participation && '• “Proactive status” to check optional participation. A moderator can say “enable proactive replies”.',
+    RETENTION_NOTICE,
+  ].filter(Boolean).join('\n');
+}
 
 function conversation(history, message, request) {
   // Request-local labels keep namesakes distinct without sending account IDs.
@@ -47,4 +66,4 @@ function conversation(history, message, request) {
   return input;
 }
 
-module.exports = { THINKING, HELP, conversation };
+module.exports = { THINKING, help, conversation };

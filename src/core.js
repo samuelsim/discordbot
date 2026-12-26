@@ -1,6 +1,6 @@
 'use strict';
 
-const { THINKING, HELP, conversation } = require('./conversation');
+const { THINKING, help, conversation } = require('./conversation');
 const { FAILURE, limitNotice, reportError } = require('./errors');
 const { createMemoryControls } = require('./memory-controls');
 const { withProgress } = require('./progress');
@@ -47,11 +47,13 @@ function createKirara({ generate, memory, allowedUsers, plans, participation, re
       }
       return message.reply({ content: 'I don’t have a pending request from you here, nya~' });
     }
+    if (!request.imageUrl && (!request.text || /^(?:help|what can you do|how do i use (?:you|kirara))[?!.]*$/i.test(request.text))) {
+      return message.reply({ content: help({ plans, reminders, participation }) });
+    }
     if (planner && isPlanRequest(request.text)) return planner.request(message);
     if (active.has(author.id)) return;
     const recap = !request.imageUrl && catchUpIntent(request.text);
     if (recap && !canRead()) return message.reply({ content: 'You need permission to read this chat’s history for a recap.' });
-    if (!request.text && !request.imageUrl) return message.reply({ content: HELP });
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -153,10 +155,10 @@ function createKirara({ generate, memory, allowedUsers, plans, participation, re
   handle.clear = participation?.clear;
   handle.rsvp = planner?.rsvp;
   handle.remove = message => {
+    if (stopped) return;
     reminders?.remove(message);
     participation?.remove(message);
     planner?.remove(message);
-    if (stopped) return;
     controls.remove(message);
     for (const current of active.values()) {
       if (current.questionId === message.id || current.historyIds?.includes(message.id)) current.cancel();

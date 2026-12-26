@@ -2,6 +2,8 @@
 
 Kirara runs on your PC and supports Discord, Telegram or both. Mention her in a configured server channel to chat, ask about an attachment or generate an image. Edit `initialization-prompt.txt` to change her personality.
 
+Try `@Kirara help` or `@Kirara what can you do?` for a short guide to the features available in your chat. The guide works even when the API is unavailable.
+
 ## Running Kirara on Windows
 
 Double-click **Kirara.cmd** and choose **1 Start**. The bot runs in the background while your PC is awake, connected to the internet and signed in. Start it again after a restart or sign-out.
@@ -11,13 +13,13 @@ Double-click **Kirara.cmd** and choose **1 Start**. The bot runs in the backgrou
 | 1 | `.\Kirara.cmd start` | Starts the bot in the background. |
 | 2 | `.\Kirara.cmd status` | Shows the process and recent log entries. |
 | 3 | `.\Kirara.cmd stop` | Stops the background process. |
-| 4 | `.\Kirara.cmd check` | Checks model and Discord channel access without sending messages or generating replies. |
+| 4 | `.\Kirara.cmd check` | Checks model access and all configured chats without sending messages or generating replies. |
 | 5 | `.\Kirara.cmd test` | Runs the offline tests. |
 | 6 | `.\Kirara.cmd usage` | Prints the local API usage report without connecting to either service. |
 
-Stop and restart Kirara after changing settings or the prompt. Run only one copy per Discord token to avoid duplicate replies and API charges. The launcher keeps logs and process information in `.runtime`.
+Stop and restart Kirara after changing settings or the prompt. Run only one copy per bot token and storage directory to avoid duplicate replies and API charges. The launcher keeps logs and process information in `.runtime`.
 
-## First-time setup
+## First-time setup for Discord
 
 1. Install [Node.js](https://nodejs.org/) 24.17 or newer. Open PowerShell in the project folder and run `npm.cmd ci --ignore-scripts`.
 2. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and invite it to your server. Give it **View Channel**, **Read Message History**, **Send Messages** and **Attach Files** in the channels you want to use. Threads also need **Send Messages in Threads**.
@@ -36,6 +38,12 @@ You can also run `npm test`, `npm run check` or `npm start` from a terminal. The
 ## How the bot fits together
 
 The launcher connects the chat adapter to `createKirara` in `src/core.js`. The adapter checks chat permissions and converts mentions, replies, attachments, edits and deletions into simple events. The core handles conversation, memory, generation, progress and cancellation without importing a platform SDK. The Discord adapter keeps existing room keys so upgrades can read your saved conversations.
+
+### Adding a chat adapter
+
+Each configured adapter provides `check()`, `start(handle)`, `stop()`, and `allowedUsers`. Check access before starting listeners. Deliver only authorized requests to the handler, with an isolated room ID, platform name, stable message ID, timestamp, author, cleaned text and optional image and reply reference. Message IDs must include any scope where the platform could reuse the same ID.
+
+Each request provides `canRead()` and `reply(payload)`. A reply returns its ID and an edit function so the core can update progress and deliver the final answer. Adapters can also offer ordinary chat lookups, board edits, moderation permissions and reminder delivery. Pass changes and deletions back to `handle.edited` and `handle.remove`. Use `handle.revoke` when consent ends. Keep API credentials, SDK objects and raw account IDs out of model inputs.
 
 ## Optional Telegram groups
 
@@ -61,6 +69,8 @@ Telegram conversations and plans expire within 30 days, subject to the same offl
 
 On Discord, Kirara replies to mentions in configured server channels. She handles one request at a time per user.
 
+For a picture based on a conversation, try “make a meme about our dinner debate”. Kirara can draw on recent permitted context and is instructed to avoid names, direct quotations and private details. Review the result before sharing it elsewhere. Ask for caption ideas for a text response. She can pick up recurring jokes and adapt her tone from available exchanges without rewriting her personality file.
+
 ### Progress on longer requests
 
 After eight seconds Kirara starts updating her original reply about every eight seconds. It shows elapsed time and the current activity, such as **Searching the web…** or **Creating your image…**. Brief web searches and channel lookups can appear below the current activity. The final answer replaces the status.
@@ -68,8 +78,6 @@ After eight seconds Kirara starts updating her original reply about every eight 
 Say `@Kirara cancel this request` or `@Kirara stop generating` in the same channel to stop your own pending request. After a minute the status includes a reminder. Cancelling closes the response stream and leaves earlier memory intact. Work already performed can still incur API charges.
 
 Kirara uses [OpenAI streaming events](https://developers.openai.com/api/docs/guides/streaming-responses) for the activity labels. She keeps drafts, search queries and intermediate reasoning out of Discord. Progress updates require no separate model calls.
-
-For a picture based on a conversation, try “make a meme about our dinner debate”. Kirara can draw on recent permitted context and is instructed to avoid names, direct quotations and private details. Review the result before sharing it elsewhere. Ask for caption ideas for a text response. She can pick up recurring jokes and adapt her tone from available exchanges without rewriting her personality file.
 
 ## Optional proactive replies on Discord
 
@@ -92,11 +100,11 @@ Each configured channel or thread has its own shared memory. Kirara handles thes
 - Reply to your question or Kirara’s answer with `@Kirara forget this` to erase that exchange immediately. Use `@Kirara forget my last message` to erase your latest exchange or cancel your current request.
 - Say `@Kirara forget what I told you about hiking` or `@Kirara forget everything about me`. Kirara asks for confirmation before deleting matching exchanges. Within two minutes, say `@Kirara yes, forget it` to confirm or `@Kirara no, keep it` to cancel.
 
-Forgetting removes your selected exchanges and notes from Kirara’s memory in this channel. Original Discord messages and other people’s records stay in place.
+Forgetting removes your selected exchanges and notes from Kirara’s memory in this channel. Original chat messages, separate RSVPs and reminders, and other people’s records stay in place. Use the plan and reminder controls for those features.
 
-Kirara keeps **up to 30 days** of successful exchanges on this PC. Memory starts when this version goes online. It uses the speaker's Discord account and message references to distinguish people and link replies. Requests from Discord members without Read Message History omit prior context. Replies remain visible in the channel.
+Kirara keeps **up to 30 days** of successful exchanges on this PC. It uses the speaker's platform account and message references to distinguish people and link replies. Requests from Discord members without Read Message History omit prior context. Replies remain visible in the channel.
 
-- Recent exchanges are cached in memory and saved in `.runtime/memory.sqlite` across restarts. This is a local, unencrypted SQLite file. Git ignores it. A question is stored up to 4,000 characters and an answer up to 8,000. Image files are never saved in the database.
+- Recent Discord exchanges are cached in memory and saved in `.runtime/memory.sqlite` across restarts. This is a local, unencrypted SQLite file. Git ignores it. A question is stored up to 4,000 characters and an answer up to 8,000. Image files are never saved in the database.
 - At 32 detailed exchanges in a channel, one extra OpenAI request summarizes the oldest eight. Kirara keeps the newest 24 in detail. Each older exchange becomes a searchable note of up to 320 characters or is dropped as small talk. If summarization fails, a short question excerpt replaces the original. Recall combines recent turns, relevant notes, notes from the current speaker and the message being answered. Summaries can miss details.
 - Each record expires 30 days after the original question, even after summarization. Cleanup runs on startup, before recall and periodically while online. During PC downtime, expired rows remain on disk until restart. Discord edits to the question and deletions of the question or first reply can invalidate a record while the bot is online. It cannot observe changes made while offline.
 
