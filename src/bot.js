@@ -22,17 +22,17 @@ function splitReply(text) {
   return parts;
 }
 
-async function deliver(pending, { text, image }) {
-  const parts = !image && text.length <= 8000 ? splitReply(text) : [];
-  if (!parts.length || parts.length > 4) {
-    const file = image
-      ? { attachment: image, name: 'kirara.png' }
-      : { attachment: Buffer.from(text), name: 'kirara.md' };
-    await pending.edit({ content: null, files: [file] });
-    return [];
+async function deliver(pending, { text = '', images = [] }) {
+  const files = images.map((attachment, i) => ({ attachment, name: 'kirara-' + (i + 1) + '.png' }));
+  const parts = text.length <= 8000 ? splitReply(text) : [];
+  if (text && (!parts.length || parts.length > 4)) {
+    files.push({ attachment: Buffer.from(text), name: 'kirara.md' });
+    parts.length = 0;
   }
   const [first, ...rest] = parts;
-  await pending.edit({ content: first });
+  const payload = { content: first || null };
+  if (files.length) payload.files = files;
+  await pending.edit(payload);
   return rest;
 }
 
@@ -46,7 +46,7 @@ function createHandler(config, generate) {
     if (!isRequest(message, botId, config) || busy.has(author.id)) return;
 
     const request = readRequest(message, botId);
-    if (!request.text && !request.imageUrl && !request.imagePrompt) {
+    if (!request.text && !request.imageUrl) {
       return message.reply({ content: HELP });
     }
 
@@ -54,23 +54,17 @@ function createHandler(config, generate) {
     let pending;
     try {
       pending = await message.reply({ content: THINKING[Math.floor(Math.random() * THINKING.length)] });
-      let input;
-      if (!request.imagePrompt) {
-        const history = await message.channel.messages.fetch({ before: message.id, limit: 10 });
-        const recent = speakers.get(channelId) ?? [];
-        input = conversation(history, message, request, botId, config, recent);
-      }
-      const result = await generate({ userId: author.id, input, imagePrompt: request.imagePrompt });
+      const history = await message.channel.messages.fetch({ before: message.id, limit: 10 });
+      const input = conversation(history, message, request, botId, config, speakers.get(channelId) ?? []);
+      const result = await generate({ userId: author.id, input });
       const rest = await deliver(pending, result);
       pending = null; // Don't overwrite a successful first chunk if a later delivery fails.
       for (const part of rest) {
         if (part.trim()) await message.reply({ content: part });
       }
-      console.log(new Date().toISOString(), result.image ? 'Image sent.' : 'Chat reply sent.');
-      if (!request.imagePrompt) {
-        const recent = speakers.get(channelId) ?? [];
-        speakers.set(channelId, [...recent, author.username].slice(-50));
-      }
+      console.log(new Date().toISOString(), result.images ? 'Image sent.' : 'Chat reply sent.');
+      const recent = speakers.get(channelId) ?? [];
+      speakers.set(channelId, [...recent, author.username].slice(-50));
     } catch (error) {
       reportError('Request failed', error);
       if (pending) await pending.edit({ content: limitNotice(error) ?? FAILURE });

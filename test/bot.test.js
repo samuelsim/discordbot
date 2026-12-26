@@ -96,27 +96,22 @@ test('keeps previous speakers in their own channel', async () => {
   assert.doesNotMatch(inputs[2], /Alex|Kim/);
 });
 
-test('supports the legacy and new image commands with no history leak or hard-coded display name', async () => {
-  const generate = test.mock.fn(async () => ({ image: Buffer.from('abc') }));
-  const handle = createHandler(config, generate);
-  for (const cmd of ['$dall-e$', '$image$']) {
-    const msg = message({ content: '<@!99> ' + cmd + ' a planet' });
-    await handle(msg);
-    assert.equal(msg.fetches.length, 0);
-    assert.equal(generate.mock.calls.at(-1).arguments[0].imagePrompt, 'a planet');
-    assert.equal(msg.edits[0].files[0].name, 'kirara.png');
-    assert.equal(msg.edits[0].content, null);
-  }
+test('natural text and image replies support a caption, without saving any binary data', async () => {
+  const png = Buffer.from('mock image bytes');
+  const generate = test.mock.fn(async () => ({ images: [png], text: 'Here you go!' }));
+  const msg = message({ content: '<@!99> Draw a planet please' });
+  await createHandler(config, generate)(msg);
+  assert.match(generate.mock.calls[0].arguments[0].input.at(-1).content[0].text, /Draw a planet please/);
+  assert.equal(msg.edits[0].files[0].name, 'kirara-1.png');
+  assert.equal(msg.edits[0].files[0].attachment, png);
+  assert.equal(msg.edits[0].content, 'Here you go!');
 });
 
-test('bare mentions, non-image uploads and empty image commands cost nothing', async () => {
+test('bare mentions and unsupported file-only messages return help without calling OpenAI', async () => {
   const generate = test.mock.fn();
-  const handle = createHandler(config, generate);
-  for (const content of ['<@99>', '<@99> $image$']) {
-    const msg = message({ content, attachments: new Collection([['x', { contentType: 'text/plain' }]]) });
-    await handle(msg);
-    assert.deepEqual(msg.replies, [{ content: HELP }]);
-  }
+  const msg = message({ content: '<@99>', attachments: new Collection([['x', { contentType: 'text/plain' }]]) });
+  await createHandler(config, generate)(msg);
+  assert.deepEqual(msg.replies, [{ content: HELP }]);
   assert.equal(generate.mock.callCount(), 0);
 });
 

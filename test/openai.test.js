@@ -18,9 +18,6 @@ function fakeAPI(ids) {
         return Response.json({ object: 'list', data: ids.map(id => ({ id })) });
       }
       posts.push({ path, body: JSON.parse(init.body) });
-      if (path === '/v1/images/generations') {
-        return Response.json({ data: [{ b64_json: Buffer.from('png').toString('base64') }] });
-      }
       assert.equal(path, '/v1/responses');
       return Response.json({
         object: 'response', status: 'completed',
@@ -63,21 +60,28 @@ test('uses Responses with max reasoning and discovers an upgrade without a resta
   assert.equal(posts[1].body.reasoning.effort, 'max');
 });
 
-test('image API uses Sunburst at max quality and decodes the returned file', async () => {
-  const { client, posts } = fakeAPI(['gpt-image-2.6-sunburst']);
-  const result = await createAssistant(client, '')({ userId: '123', imagePrompt: 'a cat' });
-  assert.deepEqual(result.image, Buffer.from('png'));
-  assert.equal(posts[0].path, '/v1/images/generations');
-  const { model, prompt, quality, complexity } = posts[0].body;
-  assert.deepEqual({ model, prompt, quality, complexity },
-    { model: 'gpt-image-2.6-sunburst', prompt: 'a cat', quality: 'max', complexity: 'high' });
+test('offers native image generation at maximum quality and lets Astra route plain text', async () => {
+  const { client } = fakeAPI(['gpt-6.3-astra', 'gpt-image-2.6-sunburst']);
+  const input = [{ role: 'user', content: 'Please paint a cat' }];
+  client.responses.create = async options => {
+    assert.deepEqual(options.input, input);
+    assert.equal(options.tool_choice, 'auto');
+    assert.deepEqual(options.tools.find(t => t.type === 'image_generation'), {
+      type: 'image_generation', model: 'gpt-image-2.6-sunburst', quality: 'max',
+      complexity: 'high', size: 'auto', output_format: 'png',
+    });
+    return { status: 'completed', output: [
+      { type: 'image_generation_call', result: Buffer.from('png').toString('base64'), status: 'completed' },
+    ] };
+  };
+  const result = await createAssistant(client, '')({ userId: '123', input });
+  assert.deepEqual(result.images, [Buffer.from('png')]);
 });
 
 test('missing access never causes a silent downgrade or billable fallback', async () => {
   const { client, posts } = fakeAPI(['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-image-2.5-sunburst']);
   const generate = createAssistant(client, 'Kirara');
   await assert.rejects(generate({ userId: '123', input: [] }), ModelUnavailable);
-  await assert.rejects(generate({ userId: '123', imagePrompt: 'a cat' }), ModelUnavailable);
   assert.equal(posts.length, 0);
 });
 
@@ -93,6 +97,7 @@ test('handles refusals while rejecting incomplete results', async () => {
   response.status = 'incomplete';
   await assert.rejects(generate({ userId: '123', input: [] }), /Incomplete/);
 });
+
 
 test('renders clickable sources from each output part, preserving emoji, claims and punctuation', async () => {
   const { client } = fakeAPI(['gpt-6.3-astra']);

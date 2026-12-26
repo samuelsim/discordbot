@@ -1,6 +1,5 @@
 'use strict';
 
-const IMAGE_COMMAND = /\$(?:dall-e|image)\$/i;
 const THINKING = [
   'Kirara is pondering hard...',
   'Kirara is contemplating deeply...',
@@ -10,7 +9,7 @@ const THINKING = [
   'Kirara is performing mental gymnastics...',
 ];
 const { FAILURE } = require('./errors');
-const HELP = 'Mention me with a question or a picture, or use $image$ followed by a description, nya~';
+const HELP = 'Mention me with a question, attach a picture, or ask me to draw something, nya~';
 const STATUS_MESSAGES = new Set([...THINKING, FAILURE, HELP]);
 
 function isRequest(message, botId, config) {
@@ -19,12 +18,15 @@ function isRequest(message, botId, config) {
     (!config.users || config.users.has(message.author.id)) && message.mentions.users.has(botId));
 }
 
+function plainText(message, botId) {
+  return message.content.replace(/<@!?(\d+)>/g, (_, id) => {
+    if (id === botId) return '';
+    return '@' + (message.mentions.users.get(id)?.username || 'user');
+  }).trim();
+}
+
 function readRequest(message, botId) {
-  const text = message.content.replaceAll('<@' + botId + '>', '')
-    .replaceAll('<@!' + botId + '>', '').trim();
-  if (IMAGE_COMMAND.test(text)) {
-    return { imagePrompt: text.replace(IMAGE_COMMAND, '').trim() };
-  }
+  const text = plainText(message, botId);
   const image = message.attachments.find(file =>
     /^image\/(png|jpeg|webp)$/i.test(file.contentType) && file.url.startsWith('https://'));
   return { text, imageUrl: image?.url };
