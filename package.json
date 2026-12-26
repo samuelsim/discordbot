@@ -1,0 +1,17 @@
+{
+  "name": "kirara-discord-bot",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=24.17.0"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "check": "node index.js --check",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.29.0",
+    "openai": "^7.82.1"
+  }
+}
