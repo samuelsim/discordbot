@@ -8,6 +8,7 @@ const { isPlanRequest } = require('./plans');
 const { createPlanControls } = require('./plan-controls');
 const { extractPreference, personalContext, mergePersonalContext } = require('./social');
 const { catchUpIntent, prepareRecap } = require('./recap');
+const { wrapped } = require('./wrapped');
 const { deliver } = require('./delivery');
 
 const CANCEL_REQUEST = /^(?:please\s+)?(?:cancel (?:this|my|the) request|stop (?:generating|working on (?:this|it)))[.!]?$/i;
@@ -29,6 +30,11 @@ function createKirara({ generate, memory, allowedUsers, plans, participation }) 
       const reply = await message.reply({ content: local.text });
       local.sent?.(reply.id);
       return;
+    }
+    if (/^(?:(?:show|give) (?:me |us )?)?(?:our )?group wrapped[.!?]*$/i.test(request.text)) {
+      const content = canRead() ? wrapped(memory, message, allowedUsers)
+        : 'You need permission to read this chat’s history for Group Wrapped.';
+      return message.reply({ content });
     }
     if (CANCEL_REQUEST.test(request.text)) {
       const job = active.get(author.id);

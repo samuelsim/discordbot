@@ -113,6 +113,10 @@ A synthetic 30-day benchmark used four channels and five saved exchanges per act
 
 Mention Kirara with “catch me up” or “what did I miss?” to summarize recent discussion, decisions, open questions and follow-ups. She uses eligible ordinary Discord messages when available, otherwise up to 24 recent saved exchanges in the same room. The recap identifies the sample. Kirara cannot see your last read position. Recaps use no search or image tools and are excluded from saved conversations.
 
+## Group Wrapped
+
+Try `@Kirara show us our Group Wrapped` for a local 30-day snapshot of saved exchanges, unique participants, active UTC days, shared days, replies and condensed notes. Counts reflect only entries still in memory. No usernames, rankings, message excerpts, ordinary chat logs or extra model calls are involved.
+
 ## Reading surrounding conversation
 
 Try `@Kirara What did we just decide about dinner?` When the answer depends on surrounding chat, Kirara can request text from the **last 50 messages in the same channel** before the mention. This requires [Message Content Intent](https://docs.discord.com/developers/events/gateway#message-content-intent) for the application in the Discord Developer Portal and Read Message History for both the bot and the requester. The startup check reports the application setting. Kirara checks the member’s permissions at request time.

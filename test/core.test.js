@@ -77,3 +77,19 @@ test('recaps use current chat without saving it or supplying tools, and respect 
   await receive(ask(3));
   assert.equal(generate.mock.callCount(), 2);
 });
+
+test('Group Wrapped shares counts only in the requested room with history access', async t => {
+  const memory = new ChannelMemory(':memory:', async () => []);
+  t.after(() => memory.close());
+  const generate = t.mock.fn();
+  const receive = createKirara({ memory, generate });
+  await memory.save(request('one', '', 'start'), 'answer', 'private text', 'hidden text');
+  const msg = request('one', 'Show us our Group Wrapped!', 'ask');
+  await receive(msg);
+  assert.match(msg.replies[0], /1 saved exchange/);
+  assert.doesNotMatch(msg.replies[0], /private|hidden|Alex/);
+  msg.canRead = () => false;
+  await receive(msg);
+  assert.match(msg.replies[1], /permission/);
+  assert.equal(generate.mock.callCount(), 0);
+});
